@@ -252,8 +252,12 @@ export function createSidebar(host: SidebarHost) {
 
   /** Where new items go: the folder itself, or the parent of a file. */
   async function createIn(dir: string, kind: "file" | "folder") {
+    // One inline input at a time: another input's finish() refreshes the tree,
+    // which would wipe this one's draft.
+    if (editing) return;
     if (!samePath(dir, root)) expanded.add(dir);
     await refresh();
+    if (editing) return; // another input opened while the tree was loading
     const parentRow = tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(dir)}"]`);
     const depth = parentRow ? Number(parentRow.dataset.depth) + 1 : 0;
     inlineInput({
@@ -278,6 +282,7 @@ export function createSidebar(host: SidebarHost) {
   }
 
   function startRename(path: string) {
+    if (editing) return;
     const row = tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(path)}"]`);
     if (!row) return;
     row.hidden = true;
