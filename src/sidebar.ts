@@ -42,6 +42,8 @@ export function createSidebar(host: SidebarHost) {
   /** The user chose `root` (Open folder), so opening a file elsewhere doesn't replace it. */
   let picked = root !== null;
   let active: string | null = null;
+  /** The tree row with keyboard focus (roving tabindex); follows the open file while the tree isn't focused. */
+  let selected: string | null = null;
   let expanded = new Set<string>(root ? (prefs.get<Record<string, string[]>>("expanded", {})[root.toLowerCase()] ?? []) : []);
   let editing = false; // suppress refreshes while an inline input is open
 
@@ -153,6 +155,9 @@ export function createSidebar(host: SidebarHost) {
     row.title = e.path;
     row.dataset.path = e.path;
     row.dataset.dir = String(e.dir);
+    row.tabIndex = -1;
+    row.setAttribute("aria-level", String(depth + 1));
+    row.setAttribute("aria-selected", "false");
     const name = document.createElement("span");
     name.className = "sb-name";
     name.textContent = e.name;
@@ -187,6 +192,7 @@ export function createSidebar(host: SidebarHost) {
     await load(dir);
     if (seq !== refreshSeq || editing || dir !== root) return;
     const rows = rowsFor(dir, 0);
+    const hadFocus = tree.contains(document.activeElement);
     if (rows.length === 0) {
       const empty = document.createElement("div");
       empty.className = "sb-empty";
@@ -195,7 +201,82 @@ export function createSidebar(host: SidebarHost) {
     } else {
       tree.replaceChildren(...rows);
     }
+    select(rowOf(selected) ?? (hadFocus ? visibleRows()[0] ?? null : null), hadFocus);
   }
+
+  // ---- Keyboard ------------------------------------------------------------
+
+  const visibleRows = () => [...tree.querySelectorAll<HTMLElement>(".sb-item[data-path]")].filter((r) => !r.hidden);
+  const rowOf = (path: string | null) => (path ? tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(path)}"]`) : null);
+
+  /** Select `row` (and focus it, if asked). The selected row, or else the first, is the tree's one Tab stop. */
+  function select(row: HTMLElement | null, focus = true) {
+    const rows = visibleRows();
+    for (const r of rows) {
+      r.tabIndex = -1;
+      r.setAttribute("aria-selected", "false");
+    }
+    const stop = row ?? rows[0];
+    if (stop) stop.tabIndex = 0;
+    if (!row) return;
+    selected = row.dataset.path!;
+    row.setAttribute("aria-selected", "true");
+    if (focus) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  tree.addEventListener("keydown", (e) => {
+    if (editing || e.ctrlKey || e.altKey || e.metaKey) return;
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".sb-item[data-path]");
+    if (!row) return;
+    const rows = visibleRows();
+    const i = rows.indexOf(row);
+    const path = row.dataset.path!;
+    const isDir = row.dataset.dir === "true";
+    const isOpen = isDir && expanded.has(path);
+    const next = rows[i + 1];
+    switch (e.key) {
+      case "ArrowDown":
+        select(next ?? row);
+        break;
+      case "ArrowUp":
+        select(rows[i - 1] ?? row);
+        break;
+      case "Home":
+        select(rows[0]);
+        break;
+      case "End":
+        select(rows[rows.length - 1]);
+        break;
+      case "ArrowRight":
+        if (isDir && !isOpen) setExpanded(path, true);
+        else if (isOpen && next && Number(next.dataset.depth) > Number(row.dataset.depth)) select(next);
+        break;
+      case "ArrowLeft":
+        if (isOpen) setExpanded(path, false);
+        else select(rowOf(dirName(path)) ?? row);
+        break;
+      case "Enter":
+        if (isDir) setExpanded(path, !isOpen);
+        else host.open(path, true);
+        break;
+      case " ":
+        if (isDir) setExpanded(path, !isOpen);
+        else host.open(path);
+        break;
+      case "F2":
+        startRename(path);
+        break;
+      case "Delete":
+        void remove(path, isDir);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  });
 
   // Expanded folders are remembered per root, across restarts.
   const MAX_REMEMBERED_ROOTS = 30;
@@ -237,6 +318,7 @@ export function createSidebar(host: SidebarHost) {
     const row = (e.target as HTMLElement).closest<HTMLElement>(".sb-item[data-path]");
     if (!row) return;
     const path = row.dataset.path!;
+    select(row);
     if (row.dataset.dir === "true") setExpanded(path, !expanded.has(path));
     else host.open(path);
   });
@@ -355,6 +437,7 @@ export function createSidebar(host: SidebarHost) {
           return false;
         }
         invalidate(dirName(path), path);
+        if (selected) selected = rebase(selected, path, to);
         expanded = new Set([...expanded].map((p) => rebase(p, path, to)));
         saveExpanded();
         setRecent(recent.map((p) => rebase(p, path, to)));
@@ -413,27 +496,15 @@ export function createSidebar(host: SidebarHost) {
         ...pathItems(path, { dir, root, doc }),
       ];
     }
-    showMenu(items, e.clientX, e.clientY);
-  });
-
-  // F2 / Delete act on the hovered row, like a lightweight file explorer.
-  let hovered: HTMLElement | null = null;
-  tree.addEventListener("pointerover", (e) => (hovered = (e.target as HTMLElement).closest(".sb-item[data-path]")));
-  tree.addEventListener("pointerleave", () => (hovered = null));
-  window.addEventListener("keydown", (e) => {
-    if (!hovered || editing || e.ctrlKey || e.altKey) return;
-    if (e.key === "F2") {
-      e.preventDefault();
-      startRename(hovered.dataset.path!);
-    } else if (e.key === "Delete" && !(document.activeElement instanceof HTMLElement && document.activeElement.closest(".cm-editor"))) {
-      e.preventDefault();
-      void remove(hovered.dataset.path!, hovered.dataset.dir === "true");
-    }
+    // From the keyboard (Shift+F10 or the menu key) the menu opens at the row.
+    const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : row ? { x: row.getBoundingClientRect().left + 24, y: row.getBoundingClientRect().bottom } : { x: 0, y: 0 };
+    showMenu(items, at.x, at.y);
   });
 
   /** Called whenever the open document changes. */
   function setActive(path: string | null) {
     active = path;
+    if (!tree.contains(document.activeElement)) selected = path;
     if (path) {
       addRecent(path);
       if (!root || (!picked && !isInside(path, root))) setRoot(dirName(path), false);

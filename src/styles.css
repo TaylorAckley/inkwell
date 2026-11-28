@@ -419,6 +419,16 @@ button {
 .sb-item.is-file .sb-icon {
   font-size: 12px;
 }
+#tree .sb-item:focus {
+  outline: none;
+}
+#tree .sb-item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+#tree:focus-within .sb-item[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 .sb-empty {
   padding: 8px 10px;
   font-size: 12px;
