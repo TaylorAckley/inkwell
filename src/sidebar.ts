@@ -42,7 +42,7 @@ export function createSidebar(host: SidebarHost) {
   /** The user chose `root` (Open folder), so opening a file elsewhere doesn't replace it. */
   let picked = root !== null;
   let active: string | null = null;
-  let expanded = new Set<string>();
+  let expanded = new Set<string>(root ? (prefs.get<Record<string, string[]>>("expanded", {})[root.toLowerCase()] ?? []) : []);
   let editing = false; // suppress refreshes while an inline input is open
 
   function setVisible(on: boolean) {
@@ -117,45 +117,62 @@ export function createSidebar(host: SidebarHost) {
     return row;
   }
 
-  async function renderDir(dir: string, depth: number): Promise<HTMLElement[]> {
-    let entries: Entry[];
+  // Listings are cached per folder, so expanding one folder or creating a
+  // file lists just that folder. Window focus and Refresh list them all again.
+  const listings = new Map<string, Entry[]>();
+  const key = (path: string) => path.toLowerCase();
+
+  /** Forget the listings of `dirs` (all of them if none are given) so the next refresh re-lists them. */
+  function invalidate(...dirs: string[]) {
+    if (dirs.length === 0) listings.clear();
+    for (const d of dirs) listings.delete(key(d));
+  }
+
+  async function list(dir: string): Promise<Entry[]> {
     try {
-      entries = await invoke<Entry[]>("list_dir", { path: dir });
+      return await invoke<Entry[]>("list_dir", { path: dir });
     } catch {
       return [];
     }
-    const rows: HTMLElement[] = [];
-    for (const e of entries) {
-      const isOpen = e.dir && expanded.has(e.path);
-      const row = makeRow(depth, e.dir, e.dir ? (isOpen ? "&#xE70D;" : "&#xE76C;") : "&#xE8A5;");
-      row.title = e.path;
-      row.dataset.path = e.path;
-      row.dataset.dir = String(e.dir);
-      const name = document.createElement("span");
-      name.className = "sb-name";
-      name.textContent = e.name;
-      row.append(name);
-      rows.push(row);
+  }
 
-      if (e.dir) {
-        row.setAttribute("aria-expanded", String(isOpen));
-        row.addEventListener("click", () => {
-          if (expanded.has(e.path)) expanded.delete(e.path);
-          else expanded.add(e.path);
-          void refresh();
-        });
-        if (isOpen) rows.push(...(await renderDir(e.path, depth + 1)));
-      } else {
-        row.classList.toggle("active", samePath(e.path, active));
-        row.addEventListener("click", () => host.open(e.path));
-        row.addEventListener("dblclick", () => host.open(e.path, true));
-      }
+  /** List `dir` and every expanded folder below it that isn't cached, a level at a time and each level in parallel. */
+  async function load(dir: string) {
+    let level = [dir];
+    while (level.length) {
+      const missing = level.filter((d) => !listings.has(key(d)));
+      const lists = await Promise.all(missing.map(list));
+      missing.forEach((d, i) => listings.set(key(d), lists[i]));
+      level = level.flatMap((d) => (listings.get(key(d)) ?? []).filter((e) => e.dir && expanded.has(e.path)).map((e) => e.path));
     }
-    return rows;
+  }
+
+  function entryRow(e: Entry, depth: number) {
+    const isOpen = e.dir && expanded.has(e.path);
+    const row = makeRow(depth, e.dir, e.dir ? (isOpen ? "&#xE70D;" : "&#xE76C;") : "&#xE8A5;");
+    row.title = e.path;
+    row.dataset.path = e.path;
+    row.dataset.dir = String(e.dir);
+    const name = document.createElement("span");
+    name.className = "sb-name";
+    name.textContent = e.name;
+    row.append(name);
+    if (e.dir) row.setAttribute("aria-expanded", String(isOpen));
+    else row.classList.toggle("active", samePath(e.path, active));
+    return row;
+  }
+
+  function rowsFor(dir: string, depth: number): HTMLElement[] {
+    return (listings.get(key(dir)) ?? []).flatMap((e) => [
+      entryRow(e, depth),
+      ...(e.dir && expanded.has(e.path) ? rowsFor(e.path, depth + 1) : []),
+    ]);
   }
 
   let refreshSeq = 0;
-  async function refresh() {
+  /** Redraw the tree; `reload` lists every folder again instead of using cached listings. */
+  async function refresh(reload = false) {
+    if (reload) invalidate();
     if (editing) return;
     const seq = ++refreshSeq;
     $<HTMLButtonElement>("btn-new-file").disabled = !root;
@@ -166,8 +183,10 @@ export function createSidebar(host: SidebarHost) {
     }
     folderLabel.textContent = fileName(root);
     folderLabel.title = root;
-    const rows = await renderDir(root, 0);
-    if (seq !== refreshSeq || editing) return;
+    const dir = root;
+    await load(dir);
+    if (seq !== refreshSeq || editing || dir !== root) return;
+    const rows = rowsFor(dir, 0);
     if (rows.length === 0) {
       const empty = document.createElement("div");
       empty.className = "sb-empty";
@@ -178,7 +197,34 @@ export function createSidebar(host: SidebarHost) {
     }
   }
 
+  // Expanded folders are remembered per root, across restarts.
+  const MAX_REMEMBERED_ROOTS = 30;
+
+  function saveExpanded() {
+    if (!root) return;
+    const all = prefs.get<Record<string, string[]>>("expanded", {});
+    delete all[key(root)]; // re-insert so the most recent root is last
+    all[key(root)] = [...expanded].filter((p) => isInside(p, root!));
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_REMEMBERED_ROOTS))) delete all[k];
+    prefs.set("expanded", all);
+  }
+
+  function setExpanded(path: string, open: boolean) {
+    if (open === expanded.has(path)) return;
+    if (open) {
+      expanded.add(path);
+      invalidate(path); // a folder being opened is worth listing fresh
+    } else expanded.delete(path);
+    saveExpanded();
+    void refresh();
+  }
+
   function setRoot(dir: string, explicit: boolean) {
+    if (!samePath(dir, root)) {
+      expanded = new Set(prefs.get<Record<string, string[]>>("expanded", {})[key(dir)] ?? []);
+      invalidate();
+    }
     root = dir;
     if (explicit) {
       picked = true;
@@ -186,6 +232,18 @@ export function createSidebar(host: SidebarHost) {
     }
     void refresh();
   }
+
+  tree.addEventListener("click", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".sb-item[data-path]");
+    if (!row) return;
+    const path = row.dataset.path!;
+    if (row.dataset.dir === "true") setExpanded(path, !expanded.has(path));
+    else host.open(path);
+  });
+  tree.addEventListener("dblclick", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".sb-item[data-path]");
+    if (row && row.dataset.dir !== "true") host.open(row.dataset.path!, true);
+  });
 
   // ---- Inline create / rename --------------------------------------------
 
@@ -244,7 +302,10 @@ export function createSidebar(host: SidebarHost) {
 
   /** Where new items go: the folder itself, or the parent of a file. */
   async function createIn(dir: string, kind: "file" | "folder") {
-    if (!samePath(dir, root)) expanded.add(dir);
+    if (!samePath(dir, root) && !expanded.has(dir)) {
+      expanded.add(dir);
+      saveExpanded();
+    }
     await refresh();
     const parentRow = tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(dir)}"]`);
     const depth = parentRow ? Number(parentRow.dataset.depth) + 1 : 0;
@@ -262,7 +323,11 @@ export function createSidebar(host: SidebarHost) {
           reportError(err);
           return false;
         }
-        if (kind === "folder") expanded.add(path);
+        invalidate(dir);
+        if (kind === "folder") {
+          expanded.add(path);
+          saveExpanded();
+        }
         else queueMicrotask(() => host.open(path, true));
         return true;
       },
@@ -289,7 +354,9 @@ export function createSidebar(host: SidebarHost) {
           reportError(err);
           return false;
         }
+        invalidate(dirName(path), path);
         expanded = new Set([...expanded].map((p) => rebase(p, path, to)));
+        saveExpanded();
         setRecent(recent.map((p) => rebase(p, path, to)));
         if (active) active = rebase(active, path, to);
         host.renamed(path, to);
@@ -313,6 +380,7 @@ export function createSidebar(host: SidebarHost) {
     }
     removeRecent(path);
     host.deleted(path);
+    invalidate(dirName(path));
     void refresh();
   }
 
@@ -326,7 +394,7 @@ export function createSidebar(host: SidebarHost) {
       items = [
         { label: "New file", action: () => createIn(root!, "file") },
         { label: "New folder", action: () => createIn(root!, "folder") },
-        { label: "Refresh", action: refresh },
+        { label: "Refresh", action: () => refresh(true) },
         "-",
         ...pathItems(root, { dir: true, root, doc }),
       ];
@@ -377,6 +445,7 @@ export function createSidebar(host: SidebarHost) {
           expanded.add(dir);
           dir = dirName(dir);
         }
+        saveExpanded();
         void refresh();
       }
     } else {
@@ -387,7 +456,6 @@ export function createSidebar(host: SidebarHost) {
 
   /** Make `dir` the chosen folder (Open folder, or a folder dropped on the window). */
   function openFolder(dir: string) {
-    expanded.clear();
     setRoot(dir, true);
     setVisible(true);
   }
@@ -399,7 +467,7 @@ export function createSidebar(host: SidebarHost) {
   $("btn-new-file").addEventListener("click", () => root && void createIn(root, "file"));
 
   // Pick up files created or renamed elsewhere when the window regains focus.
-  window.addEventListener("focus", () => void refresh());
+  window.addEventListener("focus", () => void refresh(true));
 
   renderRecent();
   void refresh();
@@ -408,7 +476,7 @@ export function createSidebar(host: SidebarHost) {
     setActive,
     openFolder,
     removeRecent,
-    refresh,
+    refresh: () => refresh(true),
     root: () => root,
     recent: () => recent,
     visible: () => !body.classList.contains("sidebar-hidden"),
