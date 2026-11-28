@@ -81,6 +81,26 @@ pub async fn trash_path(path: PathBuf) -> Result<(), String> {
     trash::delete(&path).map_err(|e| err("delete", &path, e))
 }
 
+/// Programs and scripts, which "open with the default app" would run.
+fn runnable(path: &Path) -> bool {
+    const RUNNABLE: &[&str] = &[
+        "exe", "com", "bat", "cmd", "msi", "msc", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "scr", "pif", "cpl", "lnk",
+        "reg", "jar", "appref-ms",
+    ];
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    RUNNABLE.contains(&ext.as_str())
+}
+
+/// Open a non-document file in its default app. Programs and scripts are
+/// refused, so a click in the file tree can't run anything.
+#[tauri::command]
+pub fn open_default(path: PathBuf) -> Result<(), String> {
+    if runnable(&path) {
+        return Err(format!("{} is a program or script, so Inkwell won't run it. Use Reveal in File Explorer instead.", path.display()));
+    }
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| err("open", &path, e))
+}
+
 /// Undo a delete: put back the item most recently sent to the Recycle Bin from `path`.
 #[tauri::command]
 pub async fn restore_path(path: PathBuf) -> Result<(), String> {
@@ -178,4 +198,20 @@ pub fn open_in_editor(name: String, path: PathBuf) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| err(&format!("open in {name}"), &path, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runnable;
+    use std::path::Path;
+
+    #[test]
+    fn refuses_programs_and_scripts() {
+        for name in ["setup.exe", "run.BAT", "x.ps1", "Link.lnk"] {
+            assert!(runnable(Path::new(name)), "{name}");
+        }
+        for name in ["photo.png", "report.pdf", "data.json", "README"] {
+            assert!(!runnable(Path::new(name)), "{name}");
+        }
+    }
 }

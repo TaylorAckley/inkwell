@@ -419,6 +419,15 @@ button {
 .sb-item.is-file .sb-icon {
   font-size: 12px;
 }
+#tree .sb-item.is-other .sb-name {
+  color: var(--muted);
+}
+.sb-cloud {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
 #tree .sb-item:focus {
   outline: none;
 }

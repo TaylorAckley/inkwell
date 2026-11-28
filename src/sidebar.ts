@@ -4,7 +4,8 @@ import { prefs, fileName, dirName, samePath, isInside, joinPath, invalidName } f
 import { showMenu, type MenuItem } from "./menu";
 import { pathItems, reportError, toast } from "./actions";
 
-type Entry = { name: string; path: string; dir: boolean };
+/** `doc`: Inkwell opens it (other files are listed with "Show all files"); `cloud`: online-only in OneDrive. */
+type Entry = { name: string; path: string; dir: boolean; doc: boolean; cloud: boolean };
 
 export type SidebarHost = {
   /** Single click opens in the temporary tab; `keep` (double-click) opens a regular one. */
@@ -48,6 +49,8 @@ export function createSidebar(host: SidebarHost) {
   let selected: string | null = null;
   let expanded = new Set<string>(root ? (prefs.get<Record<string, string[]>>("expanded", {})[root.toLowerCase()] ?? []) : []);
   let editing = false; // suppress refreshes while an inline input is open
+  /** List every file, not just documents; the others open in their default app. */
+  let showAll = prefs.get("showAllFiles", false);
 
   function setVisible(on: boolean) {
     body.classList.toggle("sidebar-hidden", !on);
@@ -134,7 +137,7 @@ export function createSidebar(host: SidebarHost) {
 
   async function list(dir: string): Promise<Entry[]> {
     try {
-      return await invoke<Entry[]>("list_dir", { path: dir });
+      return await invoke<Entry[]>("list_dir", { path: dir, all: showAll });
     } catch {
       return [];
     }
@@ -157,6 +160,11 @@ export function createSidebar(host: SidebarHost) {
     row.title = e.path;
     row.dataset.path = e.path;
     row.dataset.dir = String(e.dir);
+    if (!e.dir && !e.doc) {
+      row.dataset.other = "true";
+      row.classList.add("is-other");
+      row.querySelector(".sb-icon")!.innerHTML = "&#xE7C3;";
+    }
     row.tabIndex = -1;
     row.setAttribute("aria-level", String(depth + 1));
     row.setAttribute("aria-selected", "false");
@@ -164,6 +172,11 @@ export function createSidebar(host: SidebarHost) {
     name.className = "sb-name";
     name.textContent = e.name;
     row.append(name);
+    if (e.cloud) {
+      const cloud = Object.assign(document.createElement("span"), { className: "glyph sb-cloud", innerHTML: "&#xE753;" });
+      cloud.title = "Online-only (OneDrive): opening it downloads it";
+      row.append(cloud);
+    }
     if (e.dir) row.setAttribute("aria-expanded", String(isOpen));
     else row.classList.toggle("active", samePath(e.path, active));
     return row;
@@ -262,11 +275,11 @@ export function createSidebar(host: SidebarHost) {
         break;
       case "Enter":
         if (isDir) setExpanded(path, !isOpen);
-        else host.open(path, true);
+        else openRow(row, true);
         break;
       case " ":
         if (isDir) setExpanded(path, !isOpen);
-        else host.open(path);
+        else if (!row.dataset.other) host.open(path);
         break;
       case "F2":
         startRename(path);
@@ -322,12 +335,25 @@ export function createSidebar(host: SidebarHost) {
     const path = row.dataset.path!;
     select(row);
     if (row.dataset.dir === "true") setExpanded(path, !expanded.has(path));
-    else host.open(path);
+    else if (!row.dataset.other) host.open(path); // other files open on double-click, like Explorer
   });
   tree.addEventListener("dblclick", (e) => {
     const row = (e.target as HTMLElement).closest<HTMLElement>(".sb-item[data-path]");
-    if (row && row.dataset.dir !== "true") host.open(row.dataset.path!, true);
+    if (row && row.dataset.dir !== "true") openRow(row, true);
   });
+
+  /** Open a file row: documents in a tab (temporary unless `keep`), other files in their default app. */
+  function openRow(row: HTMLElement, keep: boolean) {
+    const path = row.dataset.path!;
+    if (row.dataset.other) invoke("open_default", { path }).catch(reportError);
+    else host.open(path, keep);
+  }
+
+  function setShowAll(on: boolean) {
+    showAll = on;
+    prefs.set("showAllFiles", on);
+    void refresh(true);
+  }
 
   // ---- Inline create / rename --------------------------------------------
 
@@ -582,6 +608,7 @@ export function createSidebar(host: SidebarHost) {
         { label: "New file", action: () => createIn(root!, "file") },
         { label: "New folder", action: () => createIn(root!, "folder") },
         { label: "Refresh", action: () => refresh(true) },
+        { label: showAll ? "Show only documents" : "Show all files", action: () => setShowAll(!showAll) },
         "-",
         ...pathItems(root, { dir: true, root, doc }),
       ];
@@ -589,8 +616,9 @@ export function createSidebar(host: SidebarHost) {
       const path = row.dataset.path!;
       const dir = row.dataset.dir === "true";
       const target = dir ? path : dirName(path);
+      const open = row.dataset.other ? "Open with default app" : "Open";
       items = [
-        ...(dir ? [] : [{ label: "Open", action: () => host.open(path, true) }, "-" as const]),
+        ...(dir ? [] : [{ label: open, action: () => openRow(row, true) }, "-" as const]),
         { label: "New file", action: () => createIn(target, "file") },
         { label: "New folder", action: () => createIn(target, "folder") },
         "-",

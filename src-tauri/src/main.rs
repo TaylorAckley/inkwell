@@ -207,12 +207,17 @@ struct DirEntry {
     name: String,
     path: String,
     dir: bool,
+    /// A document Inkwell opens itself. Other files (listed with `all`) open in their default app.
+    doc: bool,
+    /// Online-only in OneDrive, so opening it downloads it.
+    cloud: bool,
 }
 
-/// Subfolders and documents in `path`, folders first, skipping dotfiles
-/// and build/dependency folders.
+/// Subfolders and documents in `path` (every file with `all`), folders
+/// first, skipping dotfiles and build/dependency folders.
 #[tauri::command]
-async fn list_dir(path: PathBuf) -> Result<Vec<DirEntry>, String> {
+async fn list_dir(path: PathBuf, all: Option<bool>) -> Result<Vec<DirEntry>, String> {
+    let all = all.unwrap_or(false);
     let entries = fs::read_dir(&path).map_err(|e| format!("Could not list {}: {e}", path.display()))?;
     let mut out: Vec<DirEntry> = entries
         .filter_map(Result::ok)
@@ -222,10 +227,13 @@ async fn list_dir(path: PathBuf) -> Result<Vec<DirEntry>, String> {
                 return None;
             }
             let dir = e.file_type().ok()?.is_dir();
-            if !dir && !is_document(&name) {
+            let doc = !dir && is_document(&name);
+            if !dir && !doc && !all {
                 return None;
             }
-            Some(DirEntry { path: e.path().display().to_string(), name, dir })
+            // On Windows the entry's metadata comes with the listing, so this costs no extra call.
+            let cloud = !dir && e.metadata().is_ok_and(|m| online_only(&m));
+            Some(DirEntry { path: e.path().display().to_string(), name, dir, doc, cloud })
         })
         .collect();
     out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -333,6 +341,7 @@ fn main() {
             shell::trash_path,
             shell::restore_path,
             shell::reveal_path,
+            shell::open_default,
             shell::open_terminal,
             shell::find_editors,
             shell::open_in_editor,
