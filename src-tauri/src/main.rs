@@ -328,6 +328,7 @@ fn main() {
             shell::path_kind,
             shell::create_file,
             shell::create_dir,
+            shell::copy_file,
             shell::rename_path,
             shell::trash_path,
             shell::restore_path,

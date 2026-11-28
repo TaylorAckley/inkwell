@@ -547,6 +547,17 @@ export function createSidebar(host: SidebarHost) {
     toast(`Deleted ${fileName(path)}`, { label: "Undo", run: () => restore(path) });
   }
 
+  /** Copy a file next to itself ("name copy.md") and select the copy. */
+  async function duplicate(path: string) {
+    try {
+      selected = await invoke<string>("copy_file", { from: path });
+    } catch (err) {
+      return reportError(err);
+    }
+    invalidate(dirName(path));
+    void refresh();
+  }
+
   /** Undo a delete by restoring the item from the Recycle Bin. */
   async function restore(path: string) {
     try {
@@ -584,6 +595,7 @@ export function createSidebar(host: SidebarHost) {
         { label: "New folder", action: () => createIn(target, "folder") },
         "-",
         { label: "Rename", shortcut: "F2", action: () => startRename(path) },
+        ...(dir ? [] : [{ label: "Duplicate", action: () => duplicate(path) }]),
         { label: "Delete", shortcut: "Del", danger: true, action: () => remove(path, dir) },
         "-",
         ...pathItems(path, { dir, root, doc }),

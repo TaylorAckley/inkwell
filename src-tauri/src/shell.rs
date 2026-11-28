@@ -32,6 +32,34 @@ pub async fn create_file(path: PathBuf) -> Result<(), String> {
         .map_err(|e| err("create", &path, e))
 }
 
+/// Copy a file next to itself as "name copy.md" (then "name copy 2.md"…),
+/// never overwriting anything. Returns the new path.
+#[tauri::command]
+pub async fn copy_file(from: PathBuf) -> Result<String, String> {
+    let dir = from.parent().ok_or_else(|| err("copy", &from, "it has no folder"))?;
+    let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut source = fs::File::open(&from).map_err(|e| err("copy", &from, e))?;
+    for n in 1..1000 {
+        let to = dir.join(crate::names::copy_name(&name, n));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(mut dest) => {
+                let copied = std::io::copy(&mut source, &mut dest);
+                drop(dest);
+                return match copied {
+                    Ok(_) => Ok(to.display().to_string()),
+                    Err(e) => {
+                        let _ = fs::remove_file(&to);
+                        Err(err("copy", &from, e))
+                    }
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(err("copy", &from, e)),
+        }
+    }
+    Err(err("copy", &from, "there are too many copies already"))
+}
+
 #[tauri::command]
 pub async fn create_dir(path: PathBuf) -> Result<(), String> {
     fs::create_dir(&path).map_err(|e| err("create", &path, e))

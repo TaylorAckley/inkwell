@@ -45,6 +45,19 @@ fn next_free_name(name: &str, folder: bool, taken: impl Fn(&str) -> bool) -> Str
         .unwrap_or_else(|| name.to_owned())
 }
 
+/// The name of the `n`th copy of `name`: "notes copy.md", then "notes copy 2.md".
+pub(crate) fn copy_name(name: &str, n: u32) -> String {
+    let (stem, ext) = match extension(name) {
+        Some(ext) => (&name[..name.len() - ext.len()], ext),
+        None => (name, ""),
+    };
+    if n <= 1 {
+        format!("{stem} copy{ext}")
+    } else {
+        format!("{stem} copy {n}{ext}")
+    }
+}
+
 /// A name for a new item in `dir` that nothing there uses yet.
 #[tauri::command]
 pub fn free_name(dir: PathBuf, name: String, folder: bool) -> String {
@@ -92,6 +105,15 @@ mod tests {
         assert_eq!(next_free_name("New folder", true, taken(&["New folder", "New folder 2"])), "New folder 3");
         // A folder name with a dot isn't split like a file name.
         assert_eq!(next_free_name("v1.2", true, taken(&["v1.2"])), "v1.2 2");
+    }
+
+    #[test]
+    fn names_copies() {
+        assert_eq!(copy_name("notes.md", 1), "notes copy.md");
+        assert_eq!(copy_name("notes.md", 2), "notes copy 2.md");
+        assert_eq!(copy_name("v1.2.md", 1), "v1.2 copy.md");
+        assert_eq!(copy_name("README", 3), "README copy 3");
+        assert_eq!(copy_name(".env", 1), ".env copy");
     }
 
     #[test]
