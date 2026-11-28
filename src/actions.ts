@@ -20,18 +20,28 @@ export function reportError(err: unknown) {
 }
 
 let toastTimer = 0;
-/** Brief confirmation pill at the bottom of the window. */
-export function toast(text: string) {
+/** Brief confirmation pill at the bottom of the window, optionally with a button (like Undo) that stays a while longer. */
+export function toast(text: string, action?: { label: string; run: () => unknown }) {
   let el = document.getElementById("toast");
   if (!el) {
     el = Object.assign(document.createElement("div"), { id: "toast" });
     el.setAttribute("role", "status");
     document.body.append(el);
   }
-  el.textContent = text;
-  el.classList.add("show");
+  const box = el;
+  box.replaceChildren(text);
+  if (action) {
+    const button = Object.assign(document.createElement("button"), { className: "toast-action", textContent: action.label });
+    button.addEventListener("click", () => {
+      box.classList.remove("show");
+      void action.run();
+    });
+    box.append(button);
+  }
+  box.classList.toggle("has-action", !!action);
+  box.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el!.classList.remove("show"), 1600);
+  toastTimer = window.setTimeout(() => box.classList.remove("show"), action ? 8000 : 1600);
 }
 
 /** Copy text and confirm with a toast naming what was copied. */

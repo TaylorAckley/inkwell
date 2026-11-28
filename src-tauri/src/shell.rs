@@ -1,6 +1,7 @@
 //! File operations and hand-offs to other programs: Explorer, terminals, editors.
 
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,14 +23,65 @@ pub fn path_kind(path: PathBuf) -> Option<&'static str> {
     fs::metadata(path).ok().map(|m| if m.is_dir() { "dir" } else { "file" })
 }
 
+/// Create a new file, failing if anything is already there. `contents` is
+/// its starting text (a heading, for a new document).
 #[tauri::command]
-pub async fn create_file(path: PathBuf) -> Result<(), String> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map(|_| ())
-        .map_err(|e| err("create", &path, e))
+pub async fn create_file(path: PathBuf, contents: Option<String>) -> Result<(), String> {
+    write_new(&path, contents.unwrap_or_default().as_bytes()).map_err(|e| err("create", &path, e))
+}
+
+/// Create `path` with `contents`, making its folders as needed, unless a
+/// file is already there (which is left alone). True if it was created.
+#[tauri::command]
+pub async fn ensure_file(path: PathBuf, contents: String) -> Result<bool, String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| err("create", dir, e))?;
+    }
+    match write_new(&path, contents.as_bytes()) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(err("create", &path, e)),
+    }
+}
+
+/// Write a file that must not exist yet. If writing fails once it's been
+/// created, it's removed again, so no empty or partial file is left behind.
+fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = file.write_all(contents);
+    drop(file); // Windows can't remove a file that's still open
+    if written.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    written
+}
+
+/// Copy a file next to itself as "name copy.md" (then "name copy 2.md"…),
+/// never overwriting anything. Returns the new path.
+#[tauri::command]
+pub async fn copy_file(from: PathBuf) -> Result<String, String> {
+    let dir = from.parent().ok_or_else(|| err("copy", &from, "it has no folder"))?;
+    let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut source = fs::File::open(&from).map_err(|e| err("copy", &from, e))?;
+    for n in 1..1000 {
+        let to = dir.join(crate::names::copy_name(&name, n));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(mut dest) => {
+                let copied = std::io::copy(&mut source, &mut dest);
+                drop(dest);
+                return match copied {
+                    Ok(_) => Ok(to.display().to_string()),
+                    Err(e) => {
+                        let _ = fs::remove_file(&to);
+                        Err(err("copy", &from, e))
+                    }
+                };
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(err("copy", &from, e)),
+        }
+    }
+    Err(err("copy", &from, "there are too many copies already"))
 }
 
 #[tauri::command]
@@ -51,6 +103,47 @@ pub async fn rename_path(from: PathBuf, to: PathBuf) -> Result<(), String> {
 #[tauri::command]
 pub async fn trash_path(path: PathBuf) -> Result<(), String> {
     trash::delete(&path).map_err(|e| err("delete", &path, e))
+}
+
+/// Programs and scripts, which "open with the default app" would run.
+fn runnable(path: &Path) -> bool {
+    const RUNNABLE: &[&str] = &[
+        "exe", "com", "bat", "cmd", "msi", "msc", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "scr", "pif", "cpl", "lnk",
+        "reg", "jar", "appref-ms", "py", "pyw", "pyc", "pyo", "pyz", "psm1", "msp", "application",
+    ];
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    RUNNABLE.contains(&ext.as_str())
+}
+
+/// Open a non-document file in its default app. Programs and scripts are
+/// refused, so a click in the file tree can't run anything.
+#[tauri::command]
+pub fn open_default(path: PathBuf) -> Result<(), String> {
+    if runnable(&path) {
+        return Err(format!("{} is a program or script, so Inkwell won't run it. Use Reveal in File Explorer instead.", path.display()));
+    }
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| err("open", &path, e))
+}
+
+/// Undo a delete: put back the item most recently sent to the Recycle Bin from `path`.
+#[tauri::command]
+pub async fn restore_path(path: PathBuf) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let wanted = path.to_string_lossy().to_lowercase();
+        let item = trash::os_limited::list()
+            .map_err(|e| err("restore", &path, e))?
+            .into_iter()
+            .filter(|item| item.original_path().to_string_lossy().to_lowercase() == wanted)
+            .max_by_key(|item| item.time_deleted)
+            .ok_or_else(|| format!("{} is no longer in the Recycle Bin", path.display()))?;
+        trash::os_limited::restore_all([item]).map_err(|e| err("restore", &path, e))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Not supported on this platform".into())
+    }
 }
 
 #[tauri::command]
@@ -129,4 +222,20 @@ pub fn open_in_editor(name: String, path: PathBuf) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| err(&format!("open in {name}"), &path, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runnable;
+    use std::path::Path;
+
+    #[test]
+    fn refuses_programs_and_scripts() {
+        for name in ["setup.exe", "run.BAT", "x.ps1", "Link.lnk", "tool.py", "app.pyw"] {
+            assert!(runnable(Path::new(name)), "{name}");
+        }
+        for name in ["photo.png", "report.pdf", "data.json", "README"] {
+            assert!(!runnable(Path::new(name)), "{name}");
+        }
+    }
 }

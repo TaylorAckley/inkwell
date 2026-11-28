@@ -1,5 +1,6 @@
 // A command-palette style picker: a text box over a filtered list. Used for
-// quick open (Ctrl+P). Keyboard: arrows to move, Enter to pick, Esc to close.
+// quick open (Ctrl+P), and as a one-line prompt (rename a file). Keyboard:
+// arrows to move, Enter to pick, Esc to close.
 
 export type PaletteItem = {
   label: string;
@@ -7,6 +8,8 @@ export type PaletteItem = {
   /** Indices into `label` / `detail` to highlight as matched. */
   labelMarks?: number[];
   detailMarks?: number[];
+  /** Always shown, after the other items, however many there are (e.g. "Create …"). */
+  sticky?: boolean;
   run: () => unknown;
 };
 
@@ -83,7 +86,14 @@ function marked(text: string, marks: number[] | undefined) {
   return span;
 }
 
-export function openPalette(opts: { placeholder: string; empty: string; items: (query: string) => PaletteItem[] }): Palette {
+export function openPalette(opts: {
+  placeholder: string;
+  empty: string;
+  items: (query: string) => PaletteItem[];
+  /** Text to start with. `selectStem` selects it up to the extension (for a file name); otherwise the cursor goes to the end. */
+  initial?: string;
+  selectStem?: boolean;
+}): Palette {
   current?.close();
   const restoreFocus = document.activeElement;
   const backdrop = Object.assign(document.createElement("div"), { className: "palette-backdrop" });
@@ -109,7 +119,9 @@ export function openPalette(opts: { placeholder: string; empty: string; items: (
   }
 
   function update() {
-    items = opts.items(input.value).slice(0, MAX_ROWS);
+    const all = opts.items(input.value);
+    const sticky = all.filter((item) => item.sticky);
+    items = [...all.filter((item) => !item.sticky).slice(0, MAX_ROWS - sticky.length), ...sticky];
     selected = 0;
     if (items.length === 0) {
       list.replaceChildren(Object.assign(document.createElement("div"), { className: "pl-empty", textContent: opts.empty }));
@@ -167,7 +179,12 @@ export function openPalette(opts: { placeholder: string; empty: string; items: (
 
   const palette: Palette = { update, close: () => close() };
   current = palette;
+  const initial = opts.initial ?? "";
+  input.value = initial;
   update();
   input.focus();
+  const dot = opts.selectStem ? initial.lastIndexOf(".") : -1;
+  if (opts.selectStem) input.setSelectionRange(0, dot > 0 ? dot : initial.length);
+  else input.setSelectionRange(initial.length, initial.length);
   return palette;
 }
