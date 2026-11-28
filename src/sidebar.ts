@@ -249,8 +249,8 @@ export function createSidebar(host: SidebarHost) {
       initial: kind === "folder" ? "New folder" : "untitled.md",
       place: (row) => (parentRow ? parentRow.after(row) : tree.prepend(row)),
       commit: async (name) => {
-        const finalName = kind === "file" && !/\.[a-z0-9]+$/i.test(name) ? `${name}.md` : name;
-        const path = joinPath(dir, finalName);
+        // Add .md unless the name ends in a document extension ("v1.2" is a name, not a type).
+        const path = joinPath(dir, kind === "file" ? await invoke<string>("document_name", { name }) : name);
         try {
           await invoke(kind === "file" ? "create_file" : "create_dir", { path });
         } catch (err) {

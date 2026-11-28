@@ -3,6 +3,7 @@
 
 mod ai;
 mod markdown;
+mod names;
 mod pdf;
 mod shell;
 mod workspace;
@@ -257,6 +258,8 @@ fn main() {
             write_unsaved,
             list_dir,
             initial_file,
+            names::document_name,
+            names::rename_name,
             shell::create_file,
             shell::create_dir,
             shell::rename_path,
