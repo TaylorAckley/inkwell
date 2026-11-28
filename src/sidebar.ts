@@ -218,7 +218,12 @@ export function createSidebar(host: SidebarHost) {
       opts.cleanup?.();
       void refresh();
     };
+    // Enter and blur both commit, and blur can fire while a commit is still in
+    // flight (or as the row is removed). Without this guard the second commit
+    // re-creates the file and reports "already exists" for a file that was made.
+    let committing = false;
     const tryCommit = async () => {
+      if (finished || committing) return;
       const name = input.value.trim();
       if (!name || name === opts.initial) return finish();
       if (invalidName(name)) {
@@ -226,7 +231,12 @@ export function createSidebar(host: SidebarHost) {
         input.title = 'Names can\'t contain \\ / : * ? " < > | or end with a dot or space';
         return;
       }
-      if (await opts.commit(name)) finish();
+      committing = true;
+      try {
+        if (await opts.commit(name)) finish();
+      } finally {
+        committing = false;
+      }
     };
     input.addEventListener("input", () => input.classList.remove("invalid"));
     input.addEventListener("keydown", (e) => {
@@ -234,7 +244,10 @@ export function createSidebar(host: SidebarHost) {
       if (e.key === "Enter") void tryCommit();
       else if (e.key === "Escape") finish();
     });
-    input.addEventListener("blur", () => void tryCommit().then(() => finished || finish()));
+    input.addEventListener("blur", () => {
+      if (committing) return; // the in-flight commit decides whether the row closes
+      void tryCommit().then(() => finished || finish());
+    });
   }
 
   /** Where new items go: the folder itself, or the parent of a file. */
