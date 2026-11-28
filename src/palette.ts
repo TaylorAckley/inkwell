@@ -8,6 +8,8 @@ export type PaletteItem = {
   /** Indices into `label` / `detail` to highlight as matched. */
   labelMarks?: number[];
   detailMarks?: number[];
+  /** Always shown, after the other items, however many there are (e.g. "Create …"). */
+  sticky?: boolean;
   run: () => unknown;
 };
 
@@ -117,7 +119,9 @@ export function openPalette(opts: {
   }
 
   function update() {
-    items = opts.items(input.value).slice(0, MAX_ROWS);
+    const all = opts.items(input.value);
+    const sticky = all.filter((item) => item.sticky);
+    items = [...all.filter((item) => !item.sticky).slice(0, MAX_ROWS - sticky.length), ...sticky];
     selected = 0;
     if (items.length === 0) {
       list.replaceChildren(Object.assign(document.createElement("div"), { className: "pl-empty", textContent: opts.empty }));

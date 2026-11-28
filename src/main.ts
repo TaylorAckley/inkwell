@@ -1353,7 +1353,34 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
     }
     scored.push({ score, item });
   });
-  return scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+  const items = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+  const create = createItem(query, root, doc.path ? [...paths, doc.path] : paths);
+  return create ? [...items, create] : items;
+}
+
+/**
+ * "Create <query>" when no file in the folder is named exactly that: makes
+ * the file relative to the root (and any folders in the query), adding .md.
+ */
+function createItem(query: string, root: string | null, paths: string[]): PaletteItem | null {
+  const rel = query.trim().replace(/\//g, "\\").replace(/^\+|\+$/g, "");
+  const parts = rel.split("\\");
+  if (!root || !rel || parts.some((p) => invalidName(p) || p === "." || p === "..")) return null;
+  const wanted = [rel.toLowerCase(), `${rel}.md`.toLowerCase()];
+  const exact = paths.some((p) => {
+    const relPath = isInside(p, root) ? relativePath(root, p).replace(/\//g, "\\").toLowerCase() : "";
+    return wanted.includes(relPath) || wanted.includes(fileName(p).toLowerCase());
+  });
+  if (exact) return null;
+  return {
+    label: `Create ${rel}`,
+    detail: `New file in ${fileName(root)}`,
+    sticky: true,
+    run: async () => {
+      const name = await invoke<string>("document_name", { name: parts[parts.length - 1] });
+      await createAndOpen(joinPath(root, [...parts.slice(0, -1), name].join("\\")));
+    },
+  };
 }
 
 /** Ctrl+P starting with ">" (Ctrl+Shift+P): the ⋯ menu's commands, fuzzy-matched by name. */
