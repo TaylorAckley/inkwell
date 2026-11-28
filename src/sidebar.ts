@@ -28,7 +28,7 @@ function rebase(path: string, from: string, to: string) {
 /**
  * Left sidebar: recent files plus a lazily-expanded tree of the current
  * folder, with VS Code-style inline create and rename. The folder follows
- * the open document unless the user picked one and the document is inside it.
+ * the open document until the user picks one; a picked folder stays put.
  */
 export function createSidebar(host: SidebarHost) {
   const body = $("body");
@@ -39,6 +39,8 @@ export function createSidebar(host: SidebarHost) {
 
   let recent = prefs.get<string[]>("recent", []);
   let root: string | null = prefs.get<string | null>("folder", null);
+  /** The user chose `root` (Open folder), so opening a file elsewhere doesn't replace it. */
+  let picked = root !== null;
   let active: string | null = null;
   let expanded = new Set<string>();
   let editing = false; // suppress refreshes while an inline input is open
@@ -178,7 +180,10 @@ export function createSidebar(host: SidebarHost) {
 
   function setRoot(dir: string, explicit: boolean) {
     root = dir;
-    if (explicit) prefs.set("folder", dir);
+    if (explicit) {
+      picked = true;
+      prefs.set("folder", dir);
+    }
     void refresh();
   }
 
@@ -361,7 +366,8 @@ export function createSidebar(host: SidebarHost) {
     active = path;
     if (path) {
       addRecent(path);
-      if (!root || !isInside(path, root)) setRoot(dirName(path), false);
+      if (!root || (!picked && !isInside(path, root))) setRoot(dirName(path), false);
+      else if (!isInside(path, root)) void refresh(); // outside the picked folder: nothing to reveal
       else {
         // Reveal the file by expanding every folder between root and it.
         let dir = dirName(path);
