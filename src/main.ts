@@ -1728,9 +1728,23 @@ preview.addEventListener("click", (e) => {
     void openUrl(href);
   } else if (doc.path && /\.(md|markdown|mdown|mkd|txt|log)(#.*)?$/i.test(href)) {
     const rel = decodeURI(href.replace(/#.*$/, "")).replace(/\//g, "\\");
-    void openPath(/^[a-z]:\\/i.test(rel) ? rel : `${dirName(doc.path)}\\${rel.replace(/^\.\\/, "")}`, { preview: true });
+    void openLinked(/^[a-z]:\\/i.test(rel) ? rel : `${dirName(doc.path)}\\${rel.replace(/^\.\\/, "")}`);
   }
 });
+
+/** Follow a link to a document. A link to a markdown file that doesn't exist yet offers to create it. */
+async function openLinked(path: string) {
+  if (/\.(md|markdown|mdown|mkd)$/i.test(path) && (await invoke<string | null>("path_kind", { path })) === null) {
+    const create = await ask(`${fileName(path)} doesn't exist yet. Create it?\n\n${path}`, {
+      title: "Inkwell",
+      okLabel: "Create",
+      cancelLabel: "Cancel",
+    });
+    if (create) await createAndOpen(path);
+    return;
+  }
+  await openPath(path, { preview: true });
+}
 
 // ---------------------------------------------------------------------------
 // Keyboard shortcuts
