@@ -89,6 +89,8 @@ type Doc = {
   key: string;
   /** Unsaved text from the last run, put into the editor when the document is first shown. */
   backup: string | null;
+  /** Where the file was until it was deleted; its text stays open as an unsaved document. */
+  gone: string | null;
 };
 
 let docs: Doc[] = [];
@@ -116,6 +118,7 @@ function makeDoc(path: string | null, preview = false): Doc {
     scroll: null,
     key: crypto.randomUUID(),
     backup: null,
+    gone: null,
   };
 }
 
@@ -158,11 +161,14 @@ function stateOf(d: Doc): EditorState | null {
   return d === doc ? view.state : d.state;
 }
 
+/** A document's file name, including the one it had before its file was deleted. */
+const docName = (d: Doc) => fileName(d.path ?? d.gone);
+
 function updateTitle() {
-  const name = fileName(doc.path);
-  $("doc-title").textContent = name;
+  const name = docName(doc);
+  $("doc-title").textContent = doc.gone ? `${name} (deleted)` : name;
   $("dirty-dot").classList.toggle("on", doc.dirty);
-  $("st-path").textContent = doc.path ?? "Not saved";
+  $("st-path").textContent = doc.path ?? (doc.gone ? `Deleted: ${doc.gone}` : "Not saved");
   $("st-eol").textContent = [doc.kind === "log" ? "Log" : doc.kind === "text" ? "Plain text" : "", doc.crlf ? "CRLF" : "LF", doc.readOnly ? "Read-only (not UTF-8)" : ""]
     .filter(Boolean)
     .join("  ·  ");
@@ -366,13 +372,13 @@ function documentsChanged() {
 // which can be large, goes to a file through the Rust side, keyed by `Doc.key`.
 
 /** A saved document is its path; one with unsaved edits also names its kept text. */
-type SessionTab = string | { path: string | null; key: string };
+type SessionTab = string | { path: string | null; key: string; gone?: string };
 /** `active` is a tab index (older versions saved the active path). */
 type Session = { tabs: SessionTab[]; active: number | string | null };
 
 function saveSession() {
   const kept = docs.filter((d) => d.path || d.dirty);
-  const tabs: SessionTab[] = kept.map((d) => (d.dirty ? { path: d.path, key: d.key } : d.path!));
+  const tabs: SessionTab[] = kept.map((d) => (d.dirty ? { path: d.path, key: d.key, ...(d.gone ? { gone: d.gone } : {}) } : d.path!));
   const active = kept.indexOf(doc);
   prefs.set("session", { tabs, active: active >= 0 ? active : null } satisfies Session);
   queueKeepUnsaved();
@@ -897,7 +903,7 @@ async function openPath(path: string, opts: { quiet?: boolean; at?: At; preview?
 async function confirmClose(d: Doc): Promise<boolean> {
   if (!d.dirty) return true;
   if (d !== doc) await activate(d); // show what's being asked about
-  const choice = await message(`Save changes to ${fileName(d.path)}?`, {
+  const choice = await message(`Save changes to ${docName(d)}?`, {
     title: "Inkwell",
     kind: "warning",
     buttons: { yes: "Save", no: "Don't save", cancel: "Cancel" },
@@ -959,7 +965,7 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
     const markdownFilter = { name: "Markdown", extensions: ["md", "markdown"] };
     const textFilter = { name: "Plain text", extensions: ["txt", "log"] };
     path = await save({
-      defaultPath: d.path ?? "Untitled.md",
+      defaultPath: d.path ?? d.gone ?? "Untitled.md",
       filters: isPlain(d) ? [textFilter, markdownFilter] : [markdownFilter, textFilter],
     });
     if (!path) return false;
@@ -973,6 +979,7 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
   }
   const pathChanged = path !== d.path;
   d.path = path;
+  d.gone = null;
   if (kindOf(path) !== d.kind) {
     d.kind = kindOf(path);
     reconfigure(d);
@@ -1023,22 +1030,39 @@ const sidebar = createSidebar({
   deleted: (path) => {
     let changed = false;
     for (const d of [...docs]) {
-      if (!d.path || !isInside(d.path, path)) continue;
-      if (!d.state && d.backup === null) {
-        removeDoc(d); // never shown, so there's nothing to keep
-        continue;
-      }
-      // Keep the text, but as an unsaved document: Ctrl+S asks where to put it.
-      d.path = null;
-      d.savedText = ORPHANED;
-      d.dirty = true;
-      d.preview = false;
-      changed = true;
+      if (d.path && isInside(d.path, path)) changed = orphan(d) || changed;
     }
     if (!changed) return;
     updateTitle();
     documentsChanged();
   },
+});
+
+/**
+ * A document's file was deleted. Keep the text, but as an unsaved document
+ * (Ctrl+S asks where to put it, starting from where it was). False when the
+ * tab was simply closed because it had never been shown.
+ */
+function orphan(d: Doc): boolean {
+  if (!d.state && d.backup === null) {
+    removeDoc(d); // never shown, so there's nothing to keep
+    return false;
+  }
+  d.gone = d.path;
+  d.path = null;
+  d.savedText = ORPHANED;
+  d.dirty = true;
+  d.preview = false;
+  return true;
+}
+
+// Deleted or moved by another program: same as deleting it from the sidebar.
+void listen<string>("file-missing", (e) => {
+  const d = docs.find((x) => samePath(x.path, e.payload));
+  if (!d || !orphan(d)) return;
+  toast(`${docName(d)} was deleted or moved outside Inkwell`);
+  if (d === doc) updateTitle();
+  documentsChanged();
 });
 
 // ---------------------------------------------------------------------------
@@ -1095,15 +1119,19 @@ const tabStrip = createTabStrip($("tabbar"), {
 function renderTabs() {
   const counts = new Map<string, number>();
   for (const d of docs) {
-    const name = fileName(d.path).toLowerCase();
+    const name = docName(d).toLowerCase();
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  const hint = (d: Doc) => {
+    if (d.gone) return "deleted";
+    return d.path && counts.get(fileName(d.path).toLowerCase())! > 1 ? fileName(dirName(d.path)) : "";
+  };
   tabStrip.render(
     docs.map((d) => ({
       id: d.id,
-      name: fileName(d.path),
-      hint: d.path && counts.get(fileName(d.path).toLowerCase())! > 1 ? fileName(dirName(d.path)) : "",
-      title: d.path ?? "Not saved",
+      name: docName(d),
+      hint: hint(d),
+      title: d.path ?? (d.gone ? `Deleted: ${d.gone}` : "Not saved"),
       dirty: d.dirty,
       preview: d.preview,
       active: d === doc,
@@ -1649,9 +1677,9 @@ async function readyToQuit(): Promise<boolean> {
   }
   const dirty = docs.filter((d) => d.dirty);
   if (dirty.length === 0) return true;
-  const names = dirty.map((d) => `• ${fileName(d.path)}`).join("\n");
+  const names = dirty.map((d) => `• ${docName(d)}`).join("\n");
   const choice = await message(
-    dirty.length === 1 ? `Save changes to ${fileName(dirty[0].path)}?` : `Save changes to ${dirty.length} files?\n\n${names}`,
+    dirty.length === 1 ? `Save changes to ${docName(dirty[0])}?` : `Save changes to ${dirty.length} files?\n\n${names}`,
     { title: "Inkwell", kind: "warning", buttons: { yes: dirty.length === 1 ? "Save" : "Save all", no: "Don't save", cancel: "Cancel" } },
   );
   if (choice === "Don't save" || choice === "No") return true;
@@ -1709,6 +1737,7 @@ const restored = (session?.tabs ?? []).map((t): Doc | null => {
   d.key = t.key;
   d.backup = text;
   d.dirty = true;
+  d.gone = t.gone ?? null;
   return d;
 });
 const active = session?.active;
