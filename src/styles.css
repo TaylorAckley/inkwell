@@ -422,6 +422,11 @@ button {
 #tree .sb-item.is-other .sb-name {
   color: var(--muted);
 }
+.sb-pin {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+}
 .sb-cloud {
   flex: none;
   margin-left: auto;

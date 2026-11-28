@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { prefs, fileName, dirName, samePath, isInside, joinPath, invalidName } from "./prefs";
-import { showMenu, type MenuItem } from "./menu";
+import { showMenu, showMenuAt, type MenuItem } from "./menu";
 import { pathItems, reportError, toast } from "./actions";
 
 /** `doc`: Inkwell opens it (other files are listed with "Show all files"); `cloud`: online-only in OneDrive. */
@@ -20,6 +20,7 @@ export type SidebarHost = {
 };
 
 const MAX_RECENT = 12;
+const MAX_RECENT_FOLDERS = 8;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -41,6 +42,9 @@ export function createSidebar(host: SidebarHost) {
   const folderLabel = $("folder-name");
 
   let recent = prefs.get<string[]>("recent", []);
+  /** Pinned files stay at the top of Recent and never age out. */
+  let pinned = prefs.get<string[]>("pinned", []);
+  let recentFolders = prefs.get<string[]>("recentFolders", []);
   let root: string | null = prefs.get<string | null>("folder", null);
   /** The user chose `root` (Open folder), so opening a file elsewhere doesn't replace it. */
   let picked = root !== null;
@@ -60,9 +64,14 @@ export function createSidebar(host: SidebarHost) {
 
   // ---- Recent -------------------------------------------------------------
 
+  const isPinned = (path: string) => pinned.some((p) => samePath(p, path));
+  /** Pinned files, then the most recent others. */
+  const recentFiles = () => [...pinned, ...recent.filter((p) => !isPinned(p)).slice(0, MAX_RECENT)];
+
   function renderRecent() {
+    const files = recentFiles();
     recentList.replaceChildren(
-      ...recent.map((path) => {
+      ...files.map((path) => {
         const li = document.createElement("li");
         li.className = "sb-item";
         li.classList.toggle("active", samePath(path, active));
@@ -75,22 +84,37 @@ export function createSidebar(host: SidebarHost) {
         where.className = "sb-meta";
         where.textContent = fileName(dirName(path));
         li.append(name, where);
+        if (isPinned(path)) {
+          const pin = Object.assign(document.createElement("span"), { className: "glyph sb-pin", innerHTML: "&#xE718;" });
+          pin.title = "Pinned";
+          li.append(pin);
+        }
         li.addEventListener("click", () => host.open(path));
         li.addEventListener("dblclick", () => host.open(path, true));
         return li;
       }),
     );
-    recentSection.hidden = recent.length === 0;
+    recentSection.hidden = files.length === 0;
   }
 
   function setRecent(next: string[]) {
-    recent = next.slice(0, MAX_RECENT);
+    recent = next.slice(0, MAX_RECENT + pinned.length);
     prefs.set("recent", recent);
     renderRecent();
   }
 
+  function setPinned(next: string[]) {
+    pinned = next;
+    prefs.set("pinned", pinned);
+    renderRecent();
+  }
+
+  const togglePin = (path: string) => setPinned(isPinned(path) ? pinned.filter((p) => !samePath(p, path)) : [...pinned, path]);
   const addRecent = (path: string) => setRecent([path, ...recent.filter((p) => !samePath(p, path))]);
-  const removeRecent = (path: string) => setRecent(recent.filter((p) => !isInside(p, path)));
+  const removeRecent = (path: string) => {
+    if (pinned.some((p) => isInside(p, path))) setPinned(pinned.filter((p) => !isInside(p, path)));
+    setRecent(recent.filter((p) => !isInside(p, path)));
+  };
 
   recentList.addEventListener("contextmenu", (e) => {
     const li = (e.target as HTMLElement).closest<HTMLElement>(".sb-item");
@@ -100,6 +124,7 @@ export function createSidebar(host: SidebarHost) {
     showMenu(
       [
         { label: "Open", action: () => host.open(path, true) },
+        { label: isPinned(path) ? "Unpin" : "Pin to top", action: () => togglePin(path) },
         { label: "Remove from recent", action: () => removeRecent(path) },
         "-",
         ...pathItems(path, { dir: false, root, doc: host.currentPath() }),
@@ -325,8 +350,34 @@ export function createSidebar(host: SidebarHost) {
     if (explicit) {
       picked = true;
       prefs.set("folder", dir);
+      recentFolders = [dir, ...recentFolders.filter((p) => !samePath(p, dir))].slice(0, MAX_RECENT_FOLDERS);
+      prefs.set("recentFolders", recentFolders);
     }
     void refresh();
+  }
+
+  /** The folder header's menu: open or switch folders, and tree options. */
+  function folderMenu(): MenuItem[] {
+    const others = recentFolders.filter((p) => !samePath(p, root));
+    return [
+      { label: "Open folder…", action: () => $("btn-open-folder").click() },
+      ...(others.length ? ["-" as const] : []),
+      ...others.map((dir) => ({ label: fileName(dir), shortcut: fileName(dirName(dir)), action: () => openFolder(dir) })),
+      "-",
+      { label: showAll ? "Show only documents" : "Show all files", action: () => setShowAll(!showAll) },
+      ...(others.length
+        ? [
+            "-" as const,
+            {
+              label: "Clear recent folders",
+              action: () => {
+                recentFolders = root && picked ? [root] : [];
+                prefs.set("recentFolders", recentFolders);
+              },
+            },
+          ]
+        : []),
+    ];
   }
 
   tree.addEventListener("click", (e) => {
@@ -481,6 +532,8 @@ export function createSidebar(host: SidebarHost) {
     if (selected) selected = rebase(selected, from, to);
     expanded = new Set([...expanded].map((p) => rebase(p, from, to)));
     saveExpanded();
+    pinned = pinned.map((p) => rebase(p, from, to));
+    prefs.set("pinned", pinned);
     setRecent(recent.map((p) => rebase(p, from, to)));
     if (active) active = rebase(active, from, to);
     host.renamed(from, to);
@@ -669,6 +722,11 @@ export function createSidebar(host: SidebarHost) {
     if (typeof dir === "string") openFolder(dir);
   });
   $("btn-new-file").addEventListener("click", () => root && void createIn(root, "file"));
+  $("btn-folder-menu").addEventListener("click", (e) => showMenuAt(folderMenu(), e.currentTarget as HTMLElement));
+  folderLabel.parentElement!.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showMenu(folderMenu(), e.clientX, e.clientY);
+  });
 
   // Pick up files created or renamed elsewhere when the window regains focus.
   window.addEventListener("focus", () => void refresh(true));
@@ -682,7 +740,7 @@ export function createSidebar(host: SidebarHost) {
     removeRecent,
     refresh: () => refresh(true),
     root: () => root,
-    recent: () => recent,
+    recent: recentFiles,
     visible: () => !body.classList.contains("sidebar-hidden"),
     show: () => setVisible(true),
     /** New file in the sidebar folder (or the open file's folder). */
