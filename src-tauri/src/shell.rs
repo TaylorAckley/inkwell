@@ -1,6 +1,7 @@
 //! File operations and hand-offs to other programs: Explorer, terminals, editors.
 
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,14 +23,30 @@ pub fn path_kind(path: PathBuf) -> Option<&'static str> {
     fs::metadata(path).ok().map(|m| if m.is_dir() { "dir" } else { "file" })
 }
 
+/// Create a new file, failing if anything is already there. `contents` is
+/// its starting text (a heading, for a new document).
 #[tauri::command]
-pub async fn create_file(path: PathBuf) -> Result<(), String> {
+pub async fn create_file(path: PathBuf, contents: Option<String>) -> Result<(), String> {
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
-        .map(|_| ())
+        .and_then(|mut f| f.write_all(contents.unwrap_or_default().as_bytes()))
         .map_err(|e| err("create", &path, e))
+}
+
+/// Create `path` with `contents`, making its folders as needed, unless a
+/// file is already there (which is left alone). True if it was created.
+#[tauri::command]
+pub async fn ensure_file(path: PathBuf, contents: String) -> Result<bool, String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| err("create", dir, e))?;
+    }
+    match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut f) => f.write_all(contents.as_bytes()).map(|_| true).map_err(|e| err("create", &path, e)),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(err("create", &path, e)),
+    }
 }
 
 /// Copy a file next to itself as "name copy.md" (then "name copy 2.md"…),
@@ -53,7 +70,7 @@ pub async fn copy_file(from: PathBuf) -> Result<String, String> {
                     }
                 };
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(err("copy", &from, e)),
         }
     }

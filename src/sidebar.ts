@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { prefs, fileName, dirName, samePath, isInside, joinPath, invalidName } from "./prefs";
 import { showMenu, showMenuAt, type MenuItem } from "./menu";
+import { openPalette } from "./palette";
 import { pathItems, reportError, toast } from "./actions";
 
 /** `doc`: Inkwell opens it (other files are listed with "Show all files"); `cloud`: online-only in OneDrive. */
@@ -23,6 +24,15 @@ const MAX_RECENT = 12;
 const MAX_RECENT_FOLDERS = 8;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** The text a new markdown file starts with: a heading from its name, unless turned off in the folder menu. */
+export function newFileText(path: string) {
+  if (!prefs.get("newFileHeading", true) || !/\.(md|markdown|mdown|mkd)$/i.test(path)) return "";
+  return `# ${fileName(path).replace(/\.[^.]+$/, "")}\n\n`;
+}
+
+/** The daily notes subfolder, relative to the root (empty for the root itself). */
+export const dailyFolder = () => prefs.get("dailyFolder", "");
 
 /** Replace a leading `from` path prefix with `to` (for renamed folders). */
 function rebase(path: string, from: string, to: string) {
@@ -357,6 +367,23 @@ export function createSidebar(host: SidebarHost) {
     void refresh();
   }
 
+  /** Ask where daily notes go, as a folder relative to the root. */
+  function chooseDailyFolder() {
+    openPalette({
+      placeholder: "Daily notes folder, relative to the open folder (empty for the folder itself)",
+      empty: "",
+      initial: dailyFolder(),
+      items: (q) => {
+        const sub = q.trim().replace(/\//g, "\\").replace(/^\+|\+$/g, "");
+        const parts = sub ? sub.split("\\") : [];
+        if (parts.some((p) => invalidName(p) || p === "." || p === "..")) {
+          return [{ label: "Use folder names separated by \ or /, without .. or \ / : * ? \" < > |", run: chooseDailyFolder }];
+        }
+        return [{ label: sub ? `Put daily notes in ${sub}` : "Put daily notes in the open folder itself", run: () => prefs.set("dailyFolder", sub) }];
+      },
+    });
+  }
+
   /** The folder header's menu: open or switch folders, and tree options. */
   function folderMenu(): MenuItem[] {
     const others = recentFolders.filter((p) => !samePath(p, root));
@@ -366,6 +393,11 @@ export function createSidebar(host: SidebarHost) {
       ...others.map((dir) => ({ label: fileName(dir), shortcut: fileName(dirName(dir)), action: () => openFolder(dir) })),
       "-",
       { label: showAll ? "Show only documents" : "Show all files", action: () => setShowAll(!showAll) },
+      {
+        label: prefs.get("newFileHeading", true) ? "Start new files empty" : "Start new files with a heading",
+        action: () => prefs.set("newFileHeading", !prefs.get("newFileHeading", true)),
+      },
+      { label: "Daily notes folder…", action: chooseDailyFolder },
       ...(others.length
         ? [
             "-" as const,
@@ -485,7 +517,7 @@ export function createSidebar(host: SidebarHost) {
         // Add .md unless the name ends in a document extension ("v1.2" is a name, not a type).
         const path = joinPath(dir, kind === "file" ? await invoke<string>("document_name", { name }) : name);
         try {
-          await invoke(kind === "file" ? "create_file" : "create_dir", { path });
+          await invoke(kind === "file" ? "create_file" : "create_dir", kind === "file" ? { path, contents: newFileText(path) } : { path });
         } catch (err) {
           reportError(err);
           return false;

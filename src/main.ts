@@ -25,7 +25,7 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 
 import { editorTheme, markdownHighlight } from "./editor-theme";
 import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath } from "./prefs";
-import { createSidebar } from "./sidebar";
+import { createSidebar, dailyFolder, newFileText } from "./sidebar";
 import { createTabStrip } from "./tabs";
 import { openSettings } from "./ai";
 import { createAiEdit } from "./aiedit";
@@ -1326,6 +1326,7 @@ const design = createDesign({
 let fileCache: { root: string; files: string[] } | null = null;
 
 function quickOpenItems(query: string, root: string | null, files: string[]): PaletteItem[] {
+  if (query.startsWith(">")) return commandItems(query.slice(1));
   const recent = sidebar.recent();
   const seen = new Set<string>(doc.path ? [doc.path.toLowerCase()] : []);
   const paths = [...recent, ...files].filter((p) => !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
@@ -1355,12 +1356,27 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
   return scored.sort((a, b) => b.score - a.score).map((s) => s.item);
 }
 
-async function quickOpen() {
+/** Ctrl+P starting with ">" (Ctrl+Shift+P): the ⋯ menu's commands, fuzzy-matched by name. */
+function commandItems(query: string): PaletteItem[] {
+  const scored: { score: number; item: PaletteItem }[] = [];
+  moreMenu().forEach((entry, i) => {
+    if (entry === "-" || entry.disabled) return;
+    const match = fuzzy(query, entry.label);
+    if (!match) return;
+    const item: PaletteItem = { label: entry.label, detail: entry.shortcut, labelMarks: match.indices, run: entry.action };
+    scored.push({ score: query.trim() ? match.score : -i, item });
+  });
+  return scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+}
+
+/** Go to a file (Ctrl+P), or run a command when the query starts with ">" (Ctrl+Shift+P). */
+async function quickOpen(initial = "") {
   const root = sidebar.root() ?? (doc.path ? dirName(doc.path) : null);
   let files = root && fileCache && samePath(fileCache.root, root) ? fileCache.files : [];
   const palette = openPalette({
-    placeholder: root ? `Go to file in ${fileName(root)}` : "Go to a recent file",
-    empty: "No matching files",
+    placeholder: `${root ? `Go to file in ${fileName(root)}` : "Go to a recent file"}, or type > for commands`,
+    empty: "Nothing matches",
+    initial,
     items: (q) => quickOpenItems(q, root, files),
   });
   if (!root) return;
@@ -1580,10 +1596,12 @@ function moreMenu(): MenuItem[] {
   return [
     { label: "New document", shortcut: "Ctrl+N", action: newDocument },
     { label: "New file in folder", shortcut: "Ctrl+Alt+N", action: newFileInFolder },
+    { label: "New daily note", action: dailyNote },
     { label: "Open file…", shortcut: "Ctrl+O", action: openDialog },
     { label: "Open folder…", action: () => $("btn-open-folder").click() },
     "-",
-    { label: "Go to file…", shortcut: "Ctrl+P", action: quickOpen },
+    { label: "Go to file…", shortcut: "Ctrl+P", action: () => quickOpen() },
+    { label: "Run a command…", shortcut: "Ctrl+Shift+P", action: () => quickOpen(">") },
     { label: "Search in folder", shortcut: "Ctrl+Shift+F", action: searchFolder },
     { label: "Outline", shortcut: "Ctrl+Shift+O", action: showOutline },
     "-",
@@ -1617,6 +1635,27 @@ function moreMenu(): MenuItem[] {
 
 function newFileInFolder() {
   if (!sidebar.newFileHere()) void newDocument();
+}
+
+/** Create a document (and any folders it needs) unless it exists, then open it in a kept tab. */
+async function createAndOpen(path: string) {
+  try {
+    await invoke<boolean>("ensure_file", { path, contents: newFileText(path) });
+  } catch (err) {
+    return reportError(err);
+  }
+  void sidebar.refresh();
+  await openPath(path);
+}
+
+/** Open today's note (YYYY-MM-DD.md in the daily notes folder), creating it the first time. */
+function dailyNote() {
+  const root = sidebar.root() ?? (doc.path ? dirName(doc.path) : null);
+  if (!root) return toast("Open a folder for daily notes first");
+  const now = new Date();
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const sub = dailyFolder();
+  return createAndOpen(joinPath(sub ? joinPath(root, sub) : root, `${date}.md`));
 }
 
 $("btn-more").addEventListener("click", (e) => showMenuAt(moreMenu(), e.currentTarget as HTMLElement));
@@ -1701,7 +1740,7 @@ window.addEventListener(
     else if (k === "j") handle(() => aiEdit.open());
     else if (k === "o" && e.shiftKey) handle(showOutline);
     else if (k === "f" && e.shiftKey) handle(searchFolder);
-    else if (k === "p" && !e.shiftKey) handle(quickOpen);
+    else if (k === "p") handle(() => quickOpen(e.shiftKey ? ">" : ""));
     else if (k === "o") handle(openDialog);
     else if (k === "s") handle(() => saveDocument(e.shiftKey));
     else if (k === "n") handle(newDocument);

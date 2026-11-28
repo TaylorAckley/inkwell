@@ -336,6 +336,7 @@ fn main() {
             names::suggest_file_name,
             shell::path_kind,
             shell::create_file,
+            shell::ensure_file,
             shell::create_dir,
             shell::copy_file,
             shell::rename_path,
