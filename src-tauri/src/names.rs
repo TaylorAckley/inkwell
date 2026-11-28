@@ -72,7 +72,7 @@ fn heading_file_name(text: &str) -> String {
     let safe: String = title
         .chars()
         .filter(|c| !matches!(c, '*' | '`'))
-        .map(|c| if c.is_control() || "\/:*?\"<>|".contains(c) { ' ' } else { c })
+        .map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { ' ' } else { c })
         .collect();
     let mut name = safe.split_whitespace().collect::<Vec<_>>().join(" ");
     if let Some((cut, _)) = name.char_indices().nth(80) {

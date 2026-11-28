@@ -374,10 +374,10 @@ export function createSidebar(host: SidebarHost) {
       empty: "",
       initial: dailyFolder(),
       items: (q) => {
-        const sub = q.trim().replace(/\//g, "\\").replace(/^\+|\+$/g, "");
+        const sub = q.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
         const parts = sub ? sub.split("\\") : [];
         if (parts.some((p) => invalidName(p) || p === "." || p === "..")) {
-          return [{ label: "Use folder names separated by \ or /, without .. or \ / : * ? \" < > |", run: chooseDailyFolder }];
+          return [{ label: 'Use folder names separated by \\ or /, without .. or \\ / : * ? " < > |', run: chooseDailyFolder }];
         }
         return [{ label: sub ? `Put daily notes in ${sub}` : "Put daily notes in the open folder itself", run: () => prefs.set("dailyFolder", sub) }];
       },

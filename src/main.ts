@@ -1363,7 +1363,7 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
  * the file relative to the root (and any folders in the query), adding .md.
  */
 function createItem(query: string, root: string | null, paths: string[]): PaletteItem | null {
-  const rel = query.trim().replace(/\//g, "\\").replace(/^\+|\+$/g, "");
+  const rel = query.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
   const parts = rel.split("\\");
   if (!root || !rel || parts.some((p) => invalidName(p) || p === "." || p === "..")) return null;
   const wanted = [rel.toLowerCase(), `${rel}.md`.toLowerCase()];
@@ -1558,7 +1558,7 @@ function renameFile(path: string) {
     items: (q) => {
       const name = q.trim();
       if (!name || name === old) return [];
-      if (invalidName(name)) return [{ label: `Names can't contain \ / : * ? " < > | or end with a dot or space`, run: () => renameFile(path) }];
+      if (invalidName(name)) return [{ label: `Names can't contain \\ / : * ? " < > | or end with a dot or space`, run: () => renameFile(path) }];
       return [{ label: `Rename to ${name}`, detail: dirName(path), run: () => sidebar.renameTo(path, name, false) }];
     },
   });
