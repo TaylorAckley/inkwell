@@ -1708,8 +1708,18 @@ void getCurrentWebview().onDragDropEvent((e) => {
   if (e.payload.type !== "drop" || e.payload.paths.length === 0) return;
   const images = e.payload.paths.filter((p) => IMAGE_FILE.test(p));
   if (images.length === e.payload.paths.length) linkImages(images);
-  else for (const p of e.payload.paths.filter((p) => !IMAGE_FILE.test(p))) void openPath(p);
+  else void openDropped(e.payload.paths.filter((p) => !IMAGE_FILE.test(p)));
 });
+
+/** Dropped files open in tabs; a dropped folder becomes the sidebar's folder. */
+async function openDropped(paths: string[]) {
+  for (const p of paths) {
+    if ((await invoke<string | null>("path_kind", { path: p })) === "dir") {
+      sidebar.openFolder(p);
+      showPanel("files");
+    } else await openPath(p);
+  }
+}
 
 // A second launch (double-clicking another file) forwards its file here.
 void listen<string>("open-file", (e) => void openPath(e.payload));

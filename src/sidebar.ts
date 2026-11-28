@@ -385,12 +385,16 @@ export function createSidebar(host: SidebarHost) {
     }
   }
 
+  /** Make `dir` the chosen folder (Open folder, or a folder dropped on the window). */
+  function openFolder(dir: string) {
+    expanded.clear();
+    setRoot(dir, true);
+    setVisible(true);
+  }
+
   $("btn-open-folder").addEventListener("click", async () => {
     const dir = await open({ directory: true, multiple: false, defaultPath: root ?? undefined });
-    if (typeof dir === "string") {
-      expanded.clear();
-      setRoot(dir, true);
-    }
+    if (typeof dir === "string") openFolder(dir);
   });
   $("btn-new-file").addEventListener("click", () => root && void createIn(root, "file"));
 
@@ -402,6 +406,7 @@ export function createSidebar(host: SidebarHost) {
 
   return {
     setActive,
+    openFolder,
     removeRecent,
     refresh,
     root: () => root,

@@ -324,6 +324,7 @@ fn main() {
             initial_file,
             names::document_name,
             names::rename_name,
+            shell::path_kind,
             shell::create_file,
             shell::create_dir,
             shell::rename_path,
