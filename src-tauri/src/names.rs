@@ -1,6 +1,8 @@
 //! File-name rules for files the sidebar creates and renames. Kept here,
 //! next to `is_document`, so the frontend and the folder listing agree.
 
+use std::path::PathBuf;
+
 use crate::is_document;
 
 /// `name` with `.md` added unless it already ends in a document extension,
@@ -25,6 +27,28 @@ fn keep_extension(old: &str, new: &str) -> String {
         Some(ext) if is_document(old) && !is_document(new) => format!("{new}{ext}"),
         _ => new.to_owned(),
     }
+}
+
+/// `name` if `taken` says it's free, otherwise the first free one of
+/// "untitled-2.md", "untitled-3.md"… (files) or "New folder 2"… (folders).
+fn next_free_name(name: &str, folder: bool, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_owned();
+    }
+    let (stem, ext) = match extension(name) {
+        Some(ext) if !folder => (&name[..name.len() - ext.len()], ext),
+        _ => (name, ""),
+    };
+    (2..10_000)
+        .map(|n| if folder { format!("{stem} {n}") } else { format!("{stem}-{n}{ext}") })
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| name.to_owned())
+}
+
+/// A name for a new item in `dir` that nothing there uses yet.
+#[tauri::command]
+pub fn free_name(dir: PathBuf, name: String, folder: bool) -> String {
+    next_free_name(&name, folder, |n| dir.join(n).symlink_metadata().is_ok())
 }
 
 /// The name to create a file under: `.md` added when it has no document extension.
@@ -52,6 +76,22 @@ mod tests {
         for kept in ["a.md", "b.MARKDOWN", "c.mdown", "d.mkd", "e.txt", "f.log"] {
             assert_eq!(with_document_ext(kept), kept);
         }
+    }
+
+    /// Names already in a folder (case-insensitive, like Windows).
+    fn taken(names: &'static [&'static str]) -> impl Fn(&str) -> bool {
+        move |n| names.iter().any(|t| t.eq_ignore_ascii_case(n))
+    }
+
+    #[test]
+    fn finds_the_next_free_name() {
+        assert_eq!(next_free_name("untitled.md", false, taken(&[])), "untitled.md");
+        assert_eq!(next_free_name("untitled.md", false, taken(&["Untitled.md"])), "untitled-2.md");
+        assert_eq!(next_free_name("untitled.md", false, taken(&["untitled.md", "untitled-2.md"])), "untitled-3.md");
+        assert_eq!(next_free_name("New folder", true, taken(&["New folder"])), "New folder 2");
+        assert_eq!(next_free_name("New folder", true, taken(&["New folder", "New folder 2"])), "New folder 3");
+        // A folder name with a dot isn't split like a file name.
+        assert_eq!(next_free_name("v1.2", true, taken(&["v1.2"])), "v1.2 2");
     }
 
     #[test]

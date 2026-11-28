@@ -338,6 +338,8 @@ export function createSidebar(host: SidebarHost) {
     depth: number;
     dir: boolean;
     initial: string;
+    /** Enter accepts `initial` unchanged (a suggested name for a new item); for a rename it's a no-op. */
+    acceptInitial?: boolean;
     commit: (name: string) => Promise<boolean>;
     cleanup?: () => void;
   }) {
@@ -363,9 +365,9 @@ export function createSidebar(host: SidebarHost) {
       opts.cleanup?.();
       void refresh();
     };
-    const tryCommit = async () => {
+    const tryCommit = async (enter = false) => {
       const name = input.value.trim();
-      if (!name || name === opts.initial) return finish();
+      if (!name || (name === opts.initial && !(enter && opts.acceptInitial))) return finish();
       if (invalidName(name)) {
         input.classList.add("invalid");
         input.title = 'Names can\'t contain \\ / : * ? " < > | or end with a dot or space';
@@ -376,7 +378,7 @@ export function createSidebar(host: SidebarHost) {
     input.addEventListener("input", () => input.classList.remove("invalid"));
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
-      if (e.key === "Enter") void tryCommit();
+      if (e.key === "Enter") void tryCommit(true);
       else if (e.key === "Escape") finish();
     });
     input.addEventListener("blur", () => void tryCommit().then(() => finished || finish()));
@@ -389,12 +391,15 @@ export function createSidebar(host: SidebarHost) {
       saveExpanded();
     }
     await refresh();
-    const parentRow = tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(dir)}"]`);
+    // Suggest a name that isn't taken: untitled-2.md, New folder 2.
+    const initial = await invoke<string>("free_name", { dir, name: kind === "folder" ? "New folder" : "untitled.md", folder: kind === "folder" });
+    const parentRow = rowOf(dir);
     const depth = parentRow ? Number(parentRow.dataset.depth) + 1 : 0;
     inlineInput({
       depth,
       dir: kind === "folder",
-      initial: kind === "folder" ? "New folder" : "untitled.md",
+      initial,
+      acceptInitial: true,
       place: (row) => (parentRow ? parentRow.after(row) : tree.prepend(row)),
       commit: async (name) => {
         // Add .md unless the name ends in a document extension ("v1.2" is a name, not a type).
