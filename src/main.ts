@@ -1042,7 +1042,36 @@ const sidebar = createSidebar({
     updateTitle();
     documentsChanged();
   },
+  restored: (path) => {
+    for (const d of docs) if (d.gone && isInside(d.gone, path)) void reattach(d);
+  },
 });
+
+/** A deleted file came back (Undo delete): its tab stands for the file again, keeping any edits made meanwhile. */
+async function reattach(d: Doc) {
+  const path = d.gone!;
+  let file: FileText;
+  try {
+    file = await readFile(path);
+  } catch {
+    return; // still not there; the tab stays an unsaved document
+  }
+  if (!docs.includes(d) || d.path || d.gone !== path) return;
+  d.path = path;
+  d.gone = null;
+  d.crlf = file.text.includes("\r\n");
+  d.savedText = d.crlf ? file.text.replace(/\r\n/g, "\n") : file.text;
+  if (d.readOnly !== !file.exact) {
+    d.readOnly = !file.exact;
+    reconfigure(d);
+  }
+  d.dirty = (stateOf(d)?.doc.toString() ?? d.backup) !== d.savedText;
+  if (d === doc) {
+    updateTitle();
+    sidebar.setActive(path);
+  }
+  documentsChanged();
+}
 
 /**
  * A document's file was deleted. Keep the text, but as an unsaved document

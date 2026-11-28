@@ -330,6 +330,7 @@ fn main() {
             shell::create_dir,
             shell::rename_path,
             shell::trash_path,
+            shell::restore_path,
             shell::reveal_path,
             shell::open_terminal,
             shell::find_editors,

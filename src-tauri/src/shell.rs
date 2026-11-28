@@ -53,6 +53,27 @@ pub async fn trash_path(path: PathBuf) -> Result<(), String> {
     trash::delete(&path).map_err(|e| err("delete", &path, e))
 }
 
+/// Undo a delete: put back the item most recently sent to the Recycle Bin from `path`.
+#[tauri::command]
+pub async fn restore_path(path: PathBuf) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let wanted = path.to_string_lossy().to_lowercase();
+        let item = trash::os_limited::list()
+            .map_err(|e| err("restore", &path, e))?
+            .into_iter()
+            .filter(|item| item.original_path().to_string_lossy().to_lowercase() == wanted)
+            .max_by_key(|item| item.time_deleted)
+            .ok_or_else(|| format!("{} is no longer in the Recycle Bin", path.display()))?;
+        trash::os_limited::restore_all([item]).map_err(|e| err("restore", &path, e))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Not supported on this platform".into())
+    }
+}
+
 #[tauri::command]
 pub fn reveal_path(path: PathBuf) -> Result<(), String> {
     #[cfg(windows)]

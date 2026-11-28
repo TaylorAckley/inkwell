@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { prefs, fileName, dirName, samePath, isInside, joinPath, invalidName } from "./prefs";
 import { showMenu, type MenuItem } from "./menu";
-import { pathItems, reportError } from "./actions";
+import { pathItems, reportError, toast } from "./actions";
 
 type Entry = { name: string; path: string; dir: boolean };
 
@@ -14,6 +14,8 @@ export type SidebarHost = {
   renamed(from: string, to: string): void;
   /** A file or folder went to the Recycle Bin. */
   deleted(path: string): void;
+  /** A deleted file or folder came back from the Recycle Bin (Undo). */
+  restored(path: string): void;
 };
 
 const MAX_RECENT = 12;
@@ -470,6 +472,20 @@ export function createSidebar(host: SidebarHost) {
     host.deleted(path);
     invalidate(dirName(path));
     void refresh();
+    toast(`Deleted ${fileName(path)}`, { label: "Undo", run: () => restore(path) });
+  }
+
+  /** Undo a delete by restoring the item from the Recycle Bin. */
+  async function restore(path: string) {
+    try {
+      await invoke("restore_path", { path });
+    } catch (err) {
+      return reportError(err);
+    }
+    invalidate(dirName(path));
+    void refresh();
+    host.restored(path);
+    toast(`Restored ${fileName(path)}`);
   }
 
   tree.addEventListener("contextmenu", (e) => {
