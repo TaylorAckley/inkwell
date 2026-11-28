@@ -1069,6 +1069,8 @@ async function reattach(d: Doc) {
     return; // still not there; the tab stays an unsaved document
   }
   if (!docs.includes(d) || d.path || d.gone !== path) return;
+  // Reopened in another tab meanwhile: two tabs editing one file could overwrite each other, so this one stays unsaved.
+  if (docs.some((x) => x !== d && samePath(x.path, path))) return;
   d.path = path;
   d.gone = null;
   d.crlf = file.text.includes("\r\n");

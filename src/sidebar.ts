@@ -164,18 +164,22 @@ export function createSidebar(host: SidebarHost) {
   // file lists just that folder. Window focus and Refresh list them all again.
   const listings = new Map<string, Entry[]>();
   const key = (path: string) => path.toLowerCase();
+  /** Bumped by every invalidation, so a listing that was in flight then isn't cached. */
+  let listingGen = 0;
 
   /** Forget the listings of `dirs` (all of them if none are given) so the next refresh re-lists them. */
   function invalidate(...dirs: string[]) {
+    listingGen++;
     if (dirs.length === 0) listings.clear();
     for (const d of dirs) listings.delete(key(d));
   }
 
-  async function list(dir: string): Promise<Entry[]> {
+  /** A folder's entries, or null if it couldn't be listed (so it's tried again next refresh). */
+  async function list(dir: string): Promise<Entry[] | null> {
     try {
       return await invoke<Entry[]>("list_dir", { path: dir, all: showAll });
     } catch {
-      return [];
+      return null;
     }
   }
 
@@ -184,8 +188,13 @@ export function createSidebar(host: SidebarHost) {
     let level = [dir];
     while (level.length) {
       const missing = level.filter((d) => !listings.has(key(d)));
+      const gen = listingGen;
       const lists = await Promise.all(missing.map(list));
-      missing.forEach((d, i) => listings.set(key(d), lists[i]));
+      if (gen !== listingGen) return; // invalidated meanwhile: the refresh that follows lists again
+      missing.forEach((d, i) => {
+        const entries = lists[i];
+        if (entries) listings.set(key(d), entries);
+      });
       level = level.flatMap((d) => (listings.get(key(d)) ?? []).filter((e) => e.dir && expanded.has(e.path)).map((e) => e.path));
     }
   }

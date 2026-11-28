@@ -27,12 +27,7 @@ pub fn path_kind(path: PathBuf) -> Option<&'static str> {
 /// its starting text (a heading, for a new document).
 #[tauri::command]
 pub async fn create_file(path: PathBuf, contents: Option<String>) -> Result<(), String> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .and_then(|mut f| f.write_all(contents.unwrap_or_default().as_bytes()))
-        .map_err(|e| err("create", &path, e))
+    write_new(&path, contents.unwrap_or_default().as_bytes()).map_err(|e| err("create", &path, e))
 }
 
 /// Create `path` with `contents`, making its folders as needed, unless a
@@ -42,11 +37,23 @@ pub async fn ensure_file(path: PathBuf, contents: String) -> Result<bool, String
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| err("create", dir, e))?;
     }
-    match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(mut f) => f.write_all(contents.as_bytes()).map(|_| true).map_err(|e| err("create", &path, e)),
+    match write_new(&path, contents.as_bytes()) {
+        Ok(()) => Ok(true),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
         Err(e) => Err(err("create", &path, e)),
     }
+}
+
+/// Write a file that must not exist yet. If writing fails once it's been
+/// created, it's removed again, so no empty or partial file is left behind.
+fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = file.write_all(contents);
+    drop(file); // Windows can't remove a file that's still open
+    if written.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    written
 }
 
 /// Copy a file next to itself as "name copy.md" (then "name copy 2.md"…),
@@ -102,7 +109,7 @@ pub async fn trash_path(path: PathBuf) -> Result<(), String> {
 fn runnable(path: &Path) -> bool {
     const RUNNABLE: &[&str] = &[
         "exe", "com", "bat", "cmd", "msi", "msc", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "scr", "pif", "cpl", "lnk",
-        "reg", "jar", "appref-ms",
+        "reg", "jar", "appref-ms", "py", "pyw", "pyc", "pyo", "pyz", "psm1", "msp", "application",
     ];
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     RUNNABLE.contains(&ext.as_str())
@@ -224,7 +231,7 @@ mod tests {
 
     #[test]
     fn refuses_programs_and_scripts() {
-        for name in ["setup.exe", "run.BAT", "x.ps1", "Link.lnk"] {
+        for name in ["setup.exe", "run.BAT", "x.ps1", "Link.lnk", "tool.py", "app.pyw"] {
             assert!(runnable(Path::new(name)), "{name}");
         }
         for name in ["photo.png", "report.pdf", "data.json", "README"] {
