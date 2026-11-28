@@ -526,8 +526,7 @@ export function createSidebar(host: SidebarHost) {
         if (kind === "folder") {
           expanded.add(path);
           saveExpanded();
-        }
-        else queueMicrotask(() => host.open(path, true));
+        } else queueMicrotask(() => host.open(path, true));
         return true;
       },
     });

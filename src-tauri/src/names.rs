@@ -41,7 +41,7 @@ fn next_free_name(name: &str, folder: bool, taken: impl Fn(&str) -> bool) -> Str
     };
     (2..10_000)
         .map(|n| if folder { format!("{stem} {n}") } else { format!("{stem}-{n}{ext}") })
-        .find(|candidate| !taken(candidate))
+        .find(|candidate| !taken(candidate.as_str()))
         .unwrap_or_else(|| name.to_owned())
 }
 
