@@ -486,7 +486,12 @@ export function createSidebar(host: SidebarHost) {
       opts.cleanup?.();
       void refresh();
     };
+    // Enter and blur both commit, and blur can fire while a commit is still in
+    // flight (or as the row is removed). Without this guard the second commit
+    // re-creates the file and reports "already exists" for a file that was made.
+    let committing = false;
     const tryCommit = async (enter = false) => {
+      if (finished || committing) return;
       const name = input.value.trim();
       if (!name || (name === opts.initial && !(enter && opts.acceptInitial))) return finish();
       if (invalidName(name)) {
@@ -494,7 +499,12 @@ export function createSidebar(host: SidebarHost) {
         input.title = 'Names can\'t contain \\ / : * ? " < > | or end with a dot or space';
         return;
       }
-      if (await opts.commit(name)) finish();
+      committing = true;
+      try {
+        if (await opts.commit(name)) finish();
+      } finally {
+        committing = false;
+      }
     };
     input.addEventListener("input", () => input.classList.remove("invalid"));
     input.addEventListener("keydown", (e) => {
@@ -502,11 +512,17 @@ export function createSidebar(host: SidebarHost) {
       if (e.key === "Enter") void tryCommit(true);
       else if (e.key === "Escape") finish();
     });
-    input.addEventListener("blur", () => void tryCommit().then(() => finished || finish()));
+    input.addEventListener("blur", () => {
+      if (committing) return; // the in-flight commit decides whether the row closes
+      void tryCommit().then(() => finished || finish());
+    });
   }
 
   /** Where new items go: the folder itself, or the parent of a file. */
   async function createIn(dir: string, kind: "file" | "folder") {
+    // One inline input at a time: another input's finish() refreshes the tree,
+    // which would wipe this one's draft.
+    if (editing) return;
     if (!samePath(dir, root) && !expanded.has(dir)) {
       expanded.add(dir);
       saveExpanded();
@@ -514,6 +530,7 @@ export function createSidebar(host: SidebarHost) {
     await refresh();
     // Suggest a name that isn't taken: untitled-2.md, New folder 2.
     const initial = await invoke<string>("free_name", { dir, name: kind === "folder" ? "New folder" : "untitled.md", folder: kind === "folder" });
+    if (editing) return; // another input opened while the tree was loading
     const parentRow = rowOf(dir);
     const depth = parentRow ? Number(parentRow.dataset.depth) + 1 : 0;
     inlineInput({
@@ -542,6 +559,7 @@ export function createSidebar(host: SidebarHost) {
   }
 
   function startRename(path: string) {
+    if (editing) return;
     const row = tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(path)}"]`);
     if (!row) return;
     row.hidden = true;
