@@ -81,6 +81,23 @@ fn is_document(name: &str) -> bool {
     [".md", ".markdown", ".mdown", ".mkd", ".txt", ".log"].iter().any(|ext| lower.ends_with(ext))
 }
 
+/// FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS and FILE_ATTRIBUTE_OFFLINE: the file's
+/// contents are in the cloud (OneDrive Files On-Demand), and reading it downloads it.
+fn online_only_attributes(attributes: u32) -> bool {
+    attributes & (0x0040_0000 | 0x1000) != 0
+}
+
+#[cfg(windows)]
+fn online_only(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    online_only_attributes(meta.file_attributes())
+}
+
+#[cfg(not(windows))]
+fn online_only(_meta: &fs::Metadata) -> bool {
+    false
+}
+
 /// Larger files would make the editor sluggish; open them elsewhere.
 const MAX_OPEN_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -341,8 +358,16 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, is_document, poll, Poll, Seen};
+    use super::{decode, is_document, online_only_attributes, poll, Poll, Seen};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn detects_online_only_files() {
+        assert!(online_only_attributes(0x0040_0020)); // recall on data access + archive
+        assert!(online_only_attributes(0x1000)); // offline
+        assert!(!online_only_attributes(0x20)); // archive
+        assert!(!online_only_attributes(0x0008_0000)); // pinned (always on this device)
+    }
 
     #[test]
     fn reports_a_missing_file_once_after_two_polls() {

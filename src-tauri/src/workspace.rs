@@ -66,6 +66,8 @@ pub struct Hit {
 pub struct SearchResult {
     hits: Vec<Hit>,
     files: usize,
+    /// Online-only OneDrive files, left unread so searching doesn't download them.
+    skipped: usize,
     truncated: bool,
 }
 
@@ -108,11 +110,17 @@ fn search(root: &Path, query: &str, match_case: bool, generation: u64) -> Search
     let needle = if match_case { query.to_string() } else { fold(query) };
     let mut hits = Vec::new();
     let mut files = 0;
+    let mut skipped = 0;
     for path in walk(root) {
         if SEARCH_GEN.load(Ordering::Relaxed) != generation || hits.len() >= MAX_HITS {
-            return SearchResult { hits, files, truncated: true };
+            return SearchResult { hits, files, skipped, truncated: true };
         }
-        if fs::metadata(&path).map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(true) {
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        if crate::online_only(&meta) {
+            skipped += 1;
+            continue;
+        }
+        if meta.len() > MAX_FILE_BYTES {
             continue;
         }
         let Ok(bytes) = fs::read(&path) else { continue };
@@ -142,7 +150,7 @@ fn search(root: &Path, query: &str, match_case: bool, generation: u64) -> Search
         }
     }
     let truncated = hits.len() >= MAX_HITS;
-    SearchResult { hits, files, truncated }
+    SearchResult { hits, files, skipped, truncated }
 }
 
 /// Find `query` in every document under `root` (first match per line).
@@ -151,7 +159,7 @@ pub async fn search_folder(root: PathBuf, query: String, match_case: bool) -> Se
     let generation = SEARCH_GEN.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn_blocking(move || search(&root, &query, match_case, generation))
         .await
-        .unwrap_or(SearchResult { hits: Vec::new(), files: 0, truncated: false })
+        .unwrap_or(SearchResult { hits: Vec::new(), files: 0, skipped: 0, truncated: false })
 }
 
 fn percent_decode(s: &str) -> String {
@@ -248,6 +256,7 @@ mod tests {
         let gen = SEARCH_GEN.fetch_add(1, Ordering::Relaxed) + 1;
         let r = search(&dir, "needle", false, gen);
         assert_eq!(r.hits.len(), 3);
+        assert_eq!(r.skipped, 0);
         assert_eq!((r.hits[0].line, r.hits[0].col, r.hits[0].len), (2, 9, 6));
         assert_eq!((r.hits[1].line, r.hits[1].col), (1, 5));
         assert_eq!(r.hits[2].line, 2);
