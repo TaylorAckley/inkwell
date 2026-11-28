@@ -1753,7 +1753,12 @@ const restored = (session?.tabs ?? []).map((t): Doc | null => {
   d.key = t.key;
   d.backup = text;
   d.dirty = true;
-  d.gone = t.gone ?? null;
+  if (t.gone) {
+    // Deleted before the restart: keep its kind, and keep it unsaved even if its text is empty.
+    d.gone = t.gone;
+    d.kind = kindOf(t.gone);
+    d.savedText = ORPHANED;
+  }
   return d;
 });
 const active = session?.active;
