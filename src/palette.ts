@@ -1,5 +1,6 @@
 // A command-palette style picker: a text box over a filtered list. Used for
-// quick open (Ctrl+P). Keyboard: arrows to move, Enter to pick, Esc to close.
+// quick open (Ctrl+P), and as a one-line prompt (rename a file). Keyboard:
+// arrows to move, Enter to pick, Esc to close.
 
 export type PaletteItem = {
   label: string;
@@ -83,7 +84,14 @@ function marked(text: string, marks: number[] | undefined) {
   return span;
 }
 
-export function openPalette(opts: { placeholder: string; empty: string; items: (query: string) => PaletteItem[] }): Palette {
+export function openPalette(opts: {
+  placeholder: string;
+  empty: string;
+  items: (query: string) => PaletteItem[];
+  /** Text to start with. `selectStem` selects it up to the extension (for a file name); otherwise the cursor goes to the end. */
+  initial?: string;
+  selectStem?: boolean;
+}): Palette {
   current?.close();
   const restoreFocus = document.activeElement;
   const backdrop = Object.assign(document.createElement("div"), { className: "palette-backdrop" });
@@ -167,7 +175,12 @@ export function openPalette(opts: { placeholder: string; empty: string; items: (
 
   const palette: Palette = { update, close: () => close() };
   current = palette;
+  const initial = opts.initial ?? "";
+  input.value = initial;
   update();
   input.focus();
+  const dot = opts.selectStem ? initial.lastIndexOf(".") : -1;
+  if (opts.selectStem) input.setSelectionRange(0, dot > 0 ? dot : initial.length);
+  else input.setSelectionRange(initial.length, initial.length);
   return palette;
 }

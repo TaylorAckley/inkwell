@@ -61,6 +61,7 @@ export function createSidebar(host: SidebarHost) {
     prefs.set("sidebar", on);
   }
   setVisible(prefs.get("sidebar", true));
+  const visible = () => !body.classList.contains("sidebar-hidden");
 
   // ---- Recent -------------------------------------------------------------
 
@@ -510,21 +511,24 @@ export function createSidebar(host: SidebarHost) {
       initial: fileName(path),
       place: (r) => row.after(r),
       cleanup: () => (row.hidden = false),
-      commit: async (name) => {
-        // Renaming notes.md to "plans" keeps it markdown: plans.md.
-        const isDir = row.dataset.dir === "true";
-        const to = joinPath(dirName(path), isDir ? name : await invoke<string>("rename_name", { old: fileName(path), new: name }));
-        try {
-          await invoke("rename_path", { from: path, to });
-        } catch (err) {
-          reportError(err);
-          return false;
-        }
-        invalidate(dirName(path), path);
-        moved(path, to);
-        return true;
-      },
+      commit: (name) => renameTo(path, name, row.dataset.dir === "true"),
     });
+  }
+
+  /** Rename `path` to `name` in the same folder. False (after reporting why) if it failed. */
+  async function renameTo(path: string, name: string, isDir: boolean): Promise<boolean> {
+    // Renaming notes.md to "plans" keeps it markdown: plans.md.
+    const to = joinPath(dirName(path), isDir ? name : await invoke<string>("rename_name", { old: fileName(path), new: name }));
+    try {
+      await invoke("rename_path", { from: path, to });
+    } catch (err) {
+      reportError(err);
+      return false;
+    }
+    invalidate(dirName(path), path);
+    moved(path, to);
+    void refresh();
+    return true;
   }
 
   /** After `from` became `to` (renamed or moved): follow it in expanded folders, recents, the selection and open tabs. */
@@ -740,8 +744,16 @@ export function createSidebar(host: SidebarHost) {
     removeRecent,
     refresh: () => refresh(true),
     root: () => root,
+    /** Rename inline if the file's row is on screen; false when it isn't, so the caller can ask some other way. */
+    renameInTree(path: string) {
+      const row = rowOf(path);
+      if (editing || !row || !row.offsetParent || !visible()) return false;
+      startRename(path);
+      return true;
+    },
+    renameTo,
     recent: recentFiles,
-    visible: () => !body.classList.contains("sidebar-hidden"),
+    visible,
     show: () => setVisible(true),
     /** New file in the sidebar folder (or the open file's folder). */
     newFileHere: () => {

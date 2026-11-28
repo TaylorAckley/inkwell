@@ -24,7 +24,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 
 import { editorTheme, markdownHighlight } from "./editor-theme";
-import { prefs, fileName, dirName, samePath, isInside, relativePath } from "./prefs";
+import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName } from "./prefs";
 import { createSidebar } from "./sidebar";
 import { createTabStrip } from "./tabs";
 import { openSettings } from "./ai";
@@ -1146,7 +1146,10 @@ const tabStrip = createTabStrip($("tabbar"), {
         },
       });
     }
-    if (d.path) items.push("-", ...pathItems(d.path, { dir: false, root: sidebar.root(), doc: doc.path }));
+    if (d.path) {
+      const path = d.path;
+      items.push("-", { label: "Rename…", action: () => renameFile(path) }, ...pathItems(path, { dir: false, root: sidebar.root(), doc: doc.path }));
+    }
     showMenu(items, e.clientX, e.clientY);
   },
 });
@@ -1488,6 +1491,24 @@ function documentItems(): MenuItem[] {
   return doc.path ? pathItems(doc.path, { dir: false, root: sidebar.root(), doc: null }) : [];
 }
 
+/** Rename an open file: inline in the tree when its row is showing, otherwise in a one-line prompt. */
+function renameFile(path: string) {
+  if (sidebar.renameInTree(path)) return;
+  const old = fileName(path);
+  openPalette({
+    placeholder: `New name for ${old}`,
+    empty: "Type a new name",
+    initial: old,
+    selectStem: true,
+    items: (q) => {
+      const name = q.trim();
+      if (!name || name === old) return [];
+      if (invalidName(name)) return [{ label: `Names can't contain \ / : * ? " < > | or end with a dot or space`, run: () => renameFile(path) }];
+      return [{ label: `Rename to ${name}`, detail: dirName(path), run: () => sidebar.renameTo(path, name, false) }];
+    },
+  });
+}
+
 function previewMenu(e: MouseEvent) {
   const target = e.target as HTMLElement;
   const sel = selectionIn(preview);
@@ -1533,8 +1554,11 @@ preview.parentElement!.addEventListener("contextmenu", (e) => {
 
 $("doc-title").addEventListener("contextmenu", (e) => {
   e.preventDefault();
+  const path = doc.path;
   showMenu(
-    doc.path ? documentItems() : [{ label: "Save as…", shortcut: "Ctrl+Shift+S", action: () => saveDocument(true) }],
+    path
+      ? [{ label: "Rename…", action: () => renameFile(path) }, "-", ...documentItems()]
+      : [{ label: "Save as…", shortcut: "Ctrl+Shift+S", action: () => saveDocument(true) }],
     e.clientX,
     e.clientY,
   );
