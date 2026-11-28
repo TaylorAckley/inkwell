@@ -936,8 +936,8 @@ async function reopenClosed() {
 }
 
 async function openDialog() {
-  const path = await open({
-    multiple: false,
+  const paths = await open({
+    multiple: true,
     directory: false,
     defaultPath: doc.path ? dirName(doc.path) : undefined,
     filters: [
@@ -947,7 +947,7 @@ async function openDialog() {
       { name: "All files", extensions: ["*"] },
     ],
   });
-  if (typeof path === "string") await openPath(path);
+  for (const path of paths ?? []) await openPath(path);
 }
 
 /** Save a document (asking where, if it's new or `saveAs`). False if cancelled or failed. */
