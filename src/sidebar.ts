@@ -444,16 +444,88 @@ export function createSidebar(host: SidebarHost) {
           return false;
         }
         invalidate(dirName(path), path);
-        if (selected) selected = rebase(selected, path, to);
-        expanded = new Set([...expanded].map((p) => rebase(p, path, to)));
-        saveExpanded();
-        setRecent(recent.map((p) => rebase(p, path, to)));
-        if (active) active = rebase(active, path, to);
-        host.renamed(path, to);
+        moved(path, to);
         return true;
       },
     });
   }
+
+  /** After `from` became `to` (renamed or moved): follow it in expanded folders, recents, the selection and open tabs. */
+  function moved(from: string, to: string) {
+    if (selected) selected = rebase(selected, from, to);
+    expanded = new Set([...expanded].map((p) => rebase(p, from, to)));
+    saveExpanded();
+    setRecent(recent.map((p) => rebase(p, from, to)));
+    if (active) active = rebase(active, from, to);
+    host.renamed(from, to);
+  }
+
+  /** Move a file or folder into the folder `dir`. */
+  async function move(from: string, dir: string) {
+    if (samePath(dir, from) || samePath(dir, dirName(from))) return; // dropped where it already is
+    if (isInside(dir, from)) return toast("Can't move a folder into itself");
+    const to = joinPath(dir, fileName(from));
+    try {
+      await invoke("rename_path", { from, to });
+    } catch (err) {
+      return reportError(err);
+    }
+    invalidate(dirName(from), dir, from);
+    moved(from, to);
+    selected = to;
+    if (!samePath(dir, root)) setExpanded(dir, true);
+    void refresh();
+  }
+
+  // ---- Drag to move ---------------------------------------------------------
+  // Pointer events rather than HTML5 drag and drop, which the window's native
+  // file-drop handling disables on Windows (the tab strip does the same).
+
+  const DRAG_THRESHOLD = 5;
+  let drag: { path: string; x: number; y: number; pointer: number; moving: boolean; target: string | null } | null = null;
+
+  /** The folder a drop at (x, y) goes into: a folder row, a file row's folder, or the root (blank space or the header). */
+  function dropTarget(x: number, y: number): string | null {
+    const el = document.elementFromPoint(x, y);
+    if (!root || !el || !tree.parentElement!.contains(el)) return null;
+    const row = el.closest<HTMLElement>(".sb-item[data-path]");
+    if (!row || !tree.contains(row)) return root;
+    return row.dataset.dir === "true" ? row.dataset.path! : dirName(row.dataset.path!);
+  }
+
+  function showDropTarget(target: string | null) {
+    tree.querySelector(".drop-target")?.classList.remove("drop-target");
+    tree.classList.toggle("drop-root", target !== null && samePath(target, root));
+    if (target && !samePath(target, root)) rowOf(target)?.classList.add("drop-target");
+  }
+
+  tree.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || editing) return;
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".sb-item[data-path]");
+    drag = row ? { path: row.dataset.path!, x: e.clientX, y: e.clientY, pointer: e.pointerId, moving: false, target: null } : null;
+  });
+  tree.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    if (!drag.moving) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_THRESHOLD) return;
+      drag.moving = true;
+      // Captured, the release lands on the tree itself, so it isn't also a click on the row.
+      tree.setPointerCapture(e.pointerId);
+      tree.classList.add("dragging");
+    }
+    drag.target = dropTarget(e.clientX, e.clientY);
+    showDropTarget(drag.target);
+  });
+  const endDrag = (drop: boolean) => {
+    const d = drag;
+    drag = null;
+    if (!d?.moving) return;
+    tree.classList.remove("dragging");
+    showDropTarget(null);
+    if (drop && d.target) void move(d.path, d.target);
+  };
+  tree.addEventListener("pointerup", () => endDrag(true));
+  tree.addEventListener("pointercancel", () => endDrag(false));
 
   async function remove(path: string, dir: boolean) {
     const ok = await ask(`Move ${dir ? "the folder " : ""}"${fileName(path)}" to the Recycle Bin?`, {
