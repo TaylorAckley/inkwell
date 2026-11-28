@@ -16,6 +16,12 @@ fn err(action: &str, path: &Path, e: impl std::fmt::Display) -> String {
     format!("Could not {action} {}: {e}", path.display())
 }
 
+/// "file", "dir", or None when nothing is at `path`.
+#[tauri::command]
+pub fn path_kind(path: PathBuf) -> Option<&'static str> {
+    fs::metadata(path).ok().map(|m| if m.is_dir() { "dir" } else { "file" })
+}
+
 #[tauri::command]
 pub async fn create_file(path: PathBuf) -> Result<(), String> {
     fs::OpenOptions::new()

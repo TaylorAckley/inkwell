@@ -3,6 +3,7 @@
 
 mod ai;
 mod markdown;
+mod names;
 mod pdf;
 mod shell;
 mod workspace;
@@ -16,12 +17,59 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
-/// The open documents (one per tab) and the modification time last seen for
-/// each. A background thread polls them; polling (rather than OS
-/// notifications) copes with editors that save by writing a temp file and
-/// renaming it, and costs one metadata call per tab.
+/// The open documents (one per tab) and what was last seen of each. A
+/// background thread polls them; polling (rather than OS notifications)
+/// copes with editors that save by writing a temp file and renaming it, and
+/// costs one metadata call per tab.
 #[derive(Default)]
-struct Watched(Mutex<HashMap<PathBuf, Option<SystemTime>>>);
+struct Watched(Mutex<HashMap<PathBuf, Seen>>);
+
+/// A watched file's modification time (None while it's missing), and whether
+/// the last poll couldn't find it.
+#[derive(Clone, Copy)]
+struct Seen {
+    mtime: Option<SystemTime>,
+    missed: bool,
+}
+
+impl Seen {
+    fn now(path: &Path) -> Self {
+        Seen { mtime: mtime(path), missed: false }
+    }
+}
+
+/// What a poll found for one watched file.
+#[derive(Debug, PartialEq)]
+enum Poll {
+    Same,
+    Changed,
+    Missing,
+}
+
+/// Compare a file's current modification time with what was seen. Editors
+/// that save by deleting and renaming leave a brief gap, so a file only
+/// counts as missing when two polls in a row can't find it, and that is
+/// reported once.
+fn poll(seen: &mut Seen, now: Option<SystemTime>) -> Poll {
+    match now {
+        None if seen.mtime.is_some() && seen.missed => {
+            seen.mtime = None;
+            Poll::Missing
+        }
+        None => {
+            seen.missed = seen.mtime.is_some();
+            Poll::Same
+        }
+        Some(_) => {
+            seen.missed = false;
+            if now == seen.mtime {
+                return Poll::Same;
+            }
+            seen.mtime = now;
+            Poll::Changed
+        }
+    }
+}
 
 fn mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -31,6 +79,23 @@ fn mtime(path: &Path) -> Option<SystemTime> {
 fn is_document(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [".md", ".markdown", ".mdown", ".mkd", ".txt", ".log"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS and FILE_ATTRIBUTE_OFFLINE: the file's
+/// contents are in the cloud (OneDrive Files On-Demand), and reading it downloads it.
+fn online_only_attributes(attributes: u32) -> bool {
+    attributes & (0x0040_0000 | 0x1000) != 0
+}
+
+#[cfg(windows)]
+fn online_only(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    online_only_attributes(meta.file_attributes())
+}
+
+#[cfg(not(windows))]
+fn online_only(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 /// Larger files would make the editor sluggish; open them elsewhere.
@@ -99,7 +164,7 @@ async fn write_file(path: PathBuf, contents: String, watched: State<'_, Watched>
 
     // Record our own write so the watcher doesn't report it as an external change.
     if let Some(seen) = watched.0.lock().unwrap().get_mut(&path) {
-        *seen = mtime(&path);
+        *seen = Seen::now(&path);
     }
     Ok(())
 }
@@ -132,7 +197,7 @@ fn watch_files(paths: Vec<PathBuf>, watched: State<'_, Watched>) {
     let mut map = watched.0.lock().unwrap();
     let old = std::mem::take(&mut *map);
     for path in paths {
-        let seen = old.get(&path).copied().unwrap_or_else(|| mtime(&path));
+        let seen = old.get(&path).copied().unwrap_or_else(|| Seen::now(&path));
         map.insert(path, seen);
     }
 }
@@ -229,21 +294,21 @@ fn main() {
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(700));
-                let mut changed = Vec::new();
+                let mut events = Vec::new();
                 {
                     let state = handle.state::<Watched>();
                     let mut map = state.0.lock().unwrap();
                     for (path, seen) in map.iter_mut() {
-                        let now = mtime(path);
-                        // A missing file (mid-rename, or deleted) isn't a change we can act on.
-                        if now.is_some() && now != *seen {
-                            *seen = now;
-                            changed.push(path.display().to_string());
-                        }
+                        let event = match poll(seen, mtime(path)) {
+                            Poll::Same => continue,
+                            Poll::Changed => "file-changed",
+                            Poll::Missing => "file-missing",
+                        };
+                        events.push((event, path.display().to_string()));
                     }
                 }
-                for path in changed {
-                    let _ = handle.emit("file-changed", path);
+                for (event, path) in events {
+                    let _ = handle.emit(event, path);
                 }
             });
             Ok(())
@@ -257,6 +322,9 @@ fn main() {
             write_unsaved,
             list_dir,
             initial_file,
+            names::document_name,
+            names::rename_name,
+            shell::path_kind,
             shell::create_file,
             shell::create_dir,
             shell::rename_path,
@@ -291,7 +359,31 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, is_document};
+    use super::{decode, is_document, online_only_attributes, poll, Poll, Seen};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn detects_online_only_files() {
+        assert!(online_only_attributes(0x0040_0020)); // recall on data access + archive
+        assert!(online_only_attributes(0x1000)); // offline
+        assert!(!online_only_attributes(0x20)); // archive
+        assert!(!online_only_attributes(0x0008_0000)); // pinned (always on this device)
+    }
+
+    #[test]
+    fn reports_a_missing_file_once_after_two_polls() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+        let mut seen = Seen { mtime: Some(t), missed: false };
+        assert_eq!(poll(&mut seen, Some(t)), Poll::Same);
+        // A brief gap (delete-and-rename save) isn't reported.
+        assert_eq!(poll(&mut seen, None), Poll::Same);
+        assert_eq!(poll(&mut seen, Some(t)), Poll::Same);
+        assert_eq!(poll(&mut seen, None), Poll::Same);
+        assert_eq!(poll(&mut seen, None), Poll::Missing);
+        assert_eq!(poll(&mut seen, None), Poll::Same);
+        // Coming back counts as a change.
+        assert_eq!(poll(&mut seen, Some(t)), Poll::Changed);
+    }
 
     #[test]
     fn decodes_utf8_utf16_and_other_bytes() {

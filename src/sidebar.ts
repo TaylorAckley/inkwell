@@ -28,7 +28,7 @@ function rebase(path: string, from: string, to: string) {
 /**
  * Left sidebar: recent files plus a lazily-expanded tree of the current
  * folder, with VS Code-style inline create and rename. The folder follows
- * the open document unless the user picked one and the document is inside it.
+ * the open document until the user picks one; a picked folder stays put.
  */
 export function createSidebar(host: SidebarHost) {
   const body = $("body");
@@ -39,6 +39,8 @@ export function createSidebar(host: SidebarHost) {
 
   let recent = prefs.get<string[]>("recent", []);
   let root: string | null = prefs.get<string | null>("folder", null);
+  /** The user chose `root` (Open folder), so opening a file elsewhere doesn't replace it. */
+  let picked = root !== null;
   let active: string | null = null;
   let expanded = new Set<string>();
   let editing = false; // suppress refreshes while an inline input is open
@@ -178,7 +180,10 @@ export function createSidebar(host: SidebarHost) {
 
   function setRoot(dir: string, explicit: boolean) {
     root = dir;
-    if (explicit) prefs.set("folder", dir);
+    if (explicit) {
+      picked = true;
+      prefs.set("folder", dir);
+    }
     void refresh();
   }
 
@@ -266,8 +271,8 @@ export function createSidebar(host: SidebarHost) {
       initial: kind === "folder" ? "New folder" : "untitled.md",
       place: (row) => (parentRow ? parentRow.after(row) : tree.prepend(row)),
       commit: async (name) => {
-        const finalName = kind === "file" && !/\.[a-z0-9]+$/i.test(name) ? `${name}.md` : name;
-        const path = joinPath(dir, finalName);
+        // Add .md unless the name ends in a document extension ("v1.2" is a name, not a type).
+        const path = joinPath(dir, kind === "file" ? await invoke<string>("document_name", { name }) : name);
         try {
           await invoke(kind === "file" ? "create_file" : "create_dir", { path });
         } catch (err) {
@@ -293,7 +298,9 @@ export function createSidebar(host: SidebarHost) {
       place: (r) => row.after(r),
       cleanup: () => (row.hidden = false),
       commit: async (name) => {
-        const to = joinPath(dirName(path), name);
+        // Renaming notes.md to "plans" keeps it markdown: plans.md.
+        const isDir = row.dataset.dir === "true";
+        const to = joinPath(dirName(path), isDir ? name : await invoke<string>("rename_name", { old: fileName(path), new: name }));
         try {
           await invoke("rename_path", { from: path, to });
         } catch (err) {
@@ -379,7 +386,8 @@ export function createSidebar(host: SidebarHost) {
     active = path;
     if (path) {
       addRecent(path);
-      if (!root || !isInside(path, root)) setRoot(dirName(path), false);
+      if (!root || (!picked && !isInside(path, root))) setRoot(dirName(path), false);
+      else if (!isInside(path, root)) void refresh(); // outside the picked folder: nothing to reveal
       else {
         // Reveal the file by expanding every folder between root and it.
         let dir = dirName(path);
@@ -395,12 +403,16 @@ export function createSidebar(host: SidebarHost) {
     }
   }
 
+  /** Make `dir` the chosen folder (Open folder, or a folder dropped on the window). */
+  function openFolder(dir: string) {
+    expanded.clear();
+    setRoot(dir, true);
+    setVisible(true);
+  }
+
   $("btn-open-folder").addEventListener("click", async () => {
     const dir = await open({ directory: true, multiple: false, defaultPath: root ?? undefined });
-    if (typeof dir === "string") {
-      expanded.clear();
-      setRoot(dir, true);
-    }
+    if (typeof dir === "string") openFolder(dir);
   });
   $("btn-new-file").addEventListener("click", () => root && void createIn(root, "file"));
 
@@ -412,6 +424,7 @@ export function createSidebar(host: SidebarHost) {
 
   return {
     setActive,
+    openFolder,
     removeRecent,
     refresh,
     root: () => root,
