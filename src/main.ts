@@ -1021,8 +1021,14 @@ const sidebar = createSidebar({
       if (!d.path || !isInside(d.path, from)) continue;
       d.path = to + d.path.slice(from.length);
       changed = true;
+      // notes.md → notes.txt makes it plain text (and back), like Save As.
+      if (kindOf(d.path) !== d.kind) {
+        d.kind = kindOf(d.path);
+        reconfigure(d);
+      }
     }
     if (!changed) return;
+    applyLayout();
     updateTitle();
     scheduleRender(); // relative image paths
     documentsChanged();

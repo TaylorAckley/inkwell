@@ -280,7 +280,9 @@ export function createSidebar(host: SidebarHost) {
       place: (r) => row.after(r),
       cleanup: () => (row.hidden = false),
       commit: async (name) => {
-        const to = joinPath(dirName(path), name);
+        // Renaming notes.md to "plans" keeps it markdown: plans.md.
+        const isDir = row.dataset.dir === "true";
+        const to = joinPath(dirName(path), isDir ? name : await invoke<string>("rename_name", { old: fileName(path), new: name }));
         try {
           await invoke("rename_path", { from: path, to });
         } catch (err) {
