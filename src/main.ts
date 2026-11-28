@@ -24,7 +24,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 
 import { editorTheme, markdownHighlight } from "./editor-theme";
-import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName } from "./prefs";
+import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath } from "./prefs";
 import { createSidebar } from "./sidebar";
 import { createTabStrip } from "./tabs";
 import { openSettings } from "./ai";
@@ -965,7 +965,7 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
     const markdownFilter = { name: "Markdown", extensions: ["md", "markdown"] };
     const textFilter = { name: "Plain text", extensions: ["txt", "log"] };
     path = await save({
-      defaultPath: d.path ?? d.gone ?? "Untitled.md",
+      defaultPath: d.path ?? d.gone ?? (await suggestedPath(d)),
       filters: isPlain(d) ? [textFilter, markdownFilter] : [markdownFilter, textFilter],
     });
     if (!path) return false;
@@ -1001,6 +1001,18 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
   }
   documentsChanged();
   return true;
+}
+
+/**
+ * Where Save As starts for a new document: the sidebar folder (or the
+ * folder of the last file used), named after the document's first `# Heading`.
+ */
+async function suggestedPath(d: Doc) {
+  const text = stateOf(d)?.doc.sliceString(0, 20_000) ?? "";
+  const name = await invoke<string>("suggest_file_name", { text }).catch(() => "Untitled.md");
+  const last = mru.find((x) => x.path)?.path;
+  const dir = sidebar.root() ?? (last ? dirName(last) : null);
+  return dir ? joinPath(dir, name) : name;
 }
 
 const saveDocument = (saveAs = false) => saveDoc(doc, saveAs);

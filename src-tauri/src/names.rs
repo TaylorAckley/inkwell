@@ -45,6 +45,52 @@ fn next_free_name(name: &str, folder: bool, taken: impl Fn(&str) -> bool) -> Str
         .unwrap_or_else(|| name.to_owned())
 }
 
+/// Windows device names, which can't be used as file names even with an extension.
+fn reserved(stem: &str) -> bool {
+    let s = stem.to_ascii_uppercase();
+    let numbered = (s.starts_with("COM") || s.starts_with("LPT")) && s.len() == 4 && matches!(s.as_bytes()[3], b'1'..=b'9');
+    numbered || matches!(s.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+}
+
+/// A file name for a new document from its first `# Heading` (outside code
+/// blocks): emphasis marks dropped, characters Windows doesn't allow turned
+/// into spaces, at most 80 characters. "Untitled.md" if there's no usable heading.
+fn heading_file_name(text: &str) -> String {
+    let mut fenced = false;
+    let mut title = "";
+    for line in text.lines() {
+        let line = line.trim_start();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fenced = !fenced;
+        } else if let Some(heading) = line.strip_prefix("# ").filter(|_| !fenced) {
+            title = heading;
+            break;
+        }
+    }
+    // A closing sequence ("# Title #") isn't part of the title.
+    let title = title.trim().trim_end_matches('#');
+    let safe: String = title
+        .chars()
+        .filter(|c| !matches!(c, '*' | '`'))
+        .map(|c| if c.is_control() || "\/:*?\"<>|".contains(c) { ' ' } else { c })
+        .collect();
+    let mut name = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((cut, _)) = name.char_indices().nth(80) {
+        name.truncate(cut);
+    }
+    let name = name.trim_end_matches(|c: char| c == '.' || c == ' ');
+    if name.is_empty() || reserved(name) {
+        return "Untitled.md".into();
+    }
+    format!("{name}.md")
+}
+
+/// The name Save As suggests for a new document.
+#[tauri::command]
+pub fn suggest_file_name(text: String) -> String {
+    heading_file_name(&text)
+}
+
 /// The name of the `n`th copy of `name`: "notes copy.md", then "notes copy 2.md".
 pub(crate) fn copy_name(name: &str, n: u32) -> String {
     let (stem, ext) = match extension(name) {
@@ -105,6 +151,20 @@ mod tests {
         assert_eq!(next_free_name("New folder", true, taken(&["New folder", "New folder 2"])), "New folder 3");
         // A folder name with a dot isn't split like a file name.
         assert_eq!(next_free_name("v1.2", true, taken(&["v1.2"])), "v1.2 2");
+    }
+
+    #[test]
+    fn names_a_file_after_the_first_heading() {
+        assert_eq!(heading_file_name("# Trip notes\n\nText"), "Trip notes.md");
+        assert_eq!(heading_file_name("Intro\n## Sub\n# Main title #\n"), "Main title.md");
+        assert_eq!(heading_file_name("# Q&A: plans for 2027?"), "Q&A plans for 2027.md");
+        assert_eq!(heading_file_name("# **Bold** and `code`"), "Bold and code.md");
+        assert_eq!(heading_file_name("# Ends with dots..."), "Ends with dots.md");
+        assert_eq!(heading_file_name("```sh\n# a comment\n```\n# Real"), "Real.md");
+        assert_eq!(heading_file_name(&format!("# {}", "x".repeat(200))), format!("{}.md", "x".repeat(80)));
+        for none in ["", "No heading", "#hashtag", "# ", "# CON", "# lpt1", "# ???"] {
+            assert_eq!(heading_file_name(none), "Untitled.md", "{none:?}");
+        }
     }
 
     #[test]

@@ -333,6 +333,7 @@ fn main() {
             names::document_name,
             names::rename_name,
             names::free_name,
+            names::suggest_file_name,
             shell::path_kind,
             shell::create_file,
             shell::create_dir,
