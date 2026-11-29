@@ -71,7 +71,7 @@ The workflow signs with an upload keystore from four repository secrets: `ANDROI
 
 ```bash
 keytool -genkey -v -keystore ~/inkwell-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
-base64 -w0 ~/inkwell-upload.jks   # paste the output into ANDROID_KEYSTORE_BASE64
+base64 < ~/inkwell-upload.jks | tr -d '\n'   # paste the output into ANDROID_KEYSTORE_BASE64
 ```
 
 Every update must be signed with the same key. If the keystore is lost, installed copies can't update and must be uninstalled first. Keep a backup somewhere safe, and never commit it (`mobile/.gitignore` ignores `*.jks` and `*.keystore` as a backstop).
