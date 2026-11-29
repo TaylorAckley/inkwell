@@ -14,8 +14,9 @@ import 'theme.dart';
 
 /// A rendered Markdown document in the desktop preview's style.
 ///
-/// [anchors] collects the headings for `#heading` links; pass a new one
-/// whenever the widget is rebuilt, since it keys the render.
+/// [anchors] holds the keys of [data]'s headings for `#heading` links. Make
+/// it from the same text (`HeadingAnchors(headingTexts(data))`), and a new
+/// one whenever [data] changes.
 class MarkdownView extends StatelessWidget {
   const MarkdownView({super.key, required this.data, required this.anchors, this.onTapLink});
 
@@ -34,7 +35,7 @@ class MarkdownView extends StatelessWidget {
       extensionSet: inkwellExtensions,
       styleSheet: inkwellStyleSheet(theme, palette),
       builders: {
-        for (final tag in const ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) tag: headings,
+        for (final tag in headingTags) tag: headings,
         'code': _CodeBuilder(palette),
         mathTag: _MathBuilder(palette),
       },
@@ -62,7 +63,7 @@ class _HeadingBuilder extends MarkdownElementBuilder {
     final text = element.textContent;
     final underline = element.tag == 'h1' || element.tag == 'h2';
     return Container(
-      key: anchors.register(text),
+      key: anchors.register(),
       margin: const EdgeInsets.only(top: 10),
       padding: underline ? const EdgeInsets.only(bottom: 6) : EdgeInsets.zero,
       decoration: underline ? BoxDecoration(border: Border(bottom: BorderSide(color: palette.border))) : null,

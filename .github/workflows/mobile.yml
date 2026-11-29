@@ -50,6 +50,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: inkwell-viewer-apk
-          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          # pubspec.lock too, until one is committed: it pins what this run resolved.
+          path: |
+            mobile/build/app/outputs/flutter-apk/app-release.apk
+            mobile/pubspec.lock
           if-no-files-found: error
           retention-days: 14

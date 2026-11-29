@@ -3,11 +3,14 @@ import 'package:flutter/services.dart';
 /// A file from the Android side: its name and bytes, or why it couldn't be
 /// read (`too_large`, `unreadable`).
 class OpenedFile {
-  const OpenedFile({required this.name, this.bytes, this.error});
+  const OpenedFile({required this.name, this.bytes, this.error, this.superseded = false});
 
   final String name;
   final Uint8List? bytes;
   final String? error;
+
+  /// Another file started loading after this one, so this one is stale.
+  final bool superseded;
 
   static OpenedFile? fromMessage(Object? message) {
     if (message is! Map) return null;
@@ -18,6 +21,7 @@ class OpenedFile {
       name: name is String && name.isNotEmpty ? name : 'Untitled',
       bytes: bytes is Uint8List ? bytes : null,
       error: error is String ? error : null,
+      superseded: message['superseded'] == true,
     );
   }
 }

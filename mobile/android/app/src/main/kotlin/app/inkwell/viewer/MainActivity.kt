@@ -19,13 +19,15 @@ import kotlin.concurrent.thread
  * picker.
  *
  * A file arrives as a map of `name` plus either `bytes` (decoded in Dart) or
- * `error` (`too_large` or `unreadable`). Reading happens off the main thread:
- * a OneDrive file may have to download first.
+ * `error` (`too_large` or `unreadable`), and `superseded` when a newer load
+ * started first. Reading happens off the main thread: a OneDrive file may
+ * have to download first.
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pendingPick: MethodChannel.Result? = null
     private var launchIntentHandled = false
+    private var latestLoad = 0 // Only touched on the main thread.
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -112,13 +114,20 @@ class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     private fun legacySharedStream(intent: Intent): Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
 
+    /**
+     * Reads [source] off the main thread. If another load starts before this
+     * one finishes (a slow OneDrive file, then a local one), this one's
+     * result is marked `superseded` and Dart ignores it. It's still
+     * delivered, so a pending picker result never hangs.
+     */
     private fun load(source: Source, done: (Map<String, Any?>) -> Unit) {
+        val id = ++latestLoad
         thread(name = "inkwell-read") {
             val file = when (source) {
                 is Source.File -> read(source.uri)
                 is Source.Text -> mapOf("name" to source.name, "bytes" to source.text.toByteArray(Charsets.UTF_8))
             }
-            runOnUiThread { done(file) }
+            runOnUiThread { done(file + ("superseded" to (id != latestLoad))) }
         }
     }
 

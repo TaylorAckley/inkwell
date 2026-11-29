@@ -8,6 +8,7 @@ import 'anchors.dart';
 import 'document.dart';
 import 'file_channel.dart';
 import 'markdown_view.dart';
+import 'syntax.dart';
 
 /// The one screen: the open document, or a prompt to open one.
 class ViewerPage extends StatefulWidget {
@@ -31,7 +32,7 @@ class _ViewerPageState extends State<ViewerPage> {
   void initState() {
     super.initState();
     widget.files.listen(onLoading: () => setState(() => _loading = true), onOpened: _show);
-    _open(widget.files.initialFile);
+    _open(widget.files.initialFile, initial: true);
   }
 
   @override
@@ -41,32 +42,35 @@ class _ViewerPageState extends State<ViewerPage> {
     super.dispose();
   }
 
-  Future<void> _open(Future<OpenedFile?> Function() source) async {
+  /// Opens the file from [source]. Null means nothing to open: started from
+  /// the launcher ([initial]) or the picker was cancelled.
+  Future<void> _open(Future<OpenedFile?> Function() source, {bool initial = false}) async {
     try {
       final file = await source();
       if (!mounted) return;
-      if (file == null) {
-        setState(() => _loading = false);
-      } else {
+      if (file != null) {
         _show(file);
+      } else if (initial) {
+        setState(() => _loading = false);
       }
     } on Exception catch (e) {
       if (!mounted) return;
       const message = "Couldn't open the file.";
-      if (_markdown != null) {
-        setState(() => _loading = false);
-        _snack(message);
-      } else {
+      debugPrint('$message $e');
+      if (initial) {
         setState(() {
           _loading = false;
           _error = message;
         });
+      } else {
+        _snack(message);
       }
-      debugPrint('$message $e');
     }
   }
 
   void _show(OpenedFile file) {
+    // A slow load (a OneDrive download, say) that finished after a newer one.
+    if (file.superseded) return;
     String? markdown;
     String? error;
     final bytes = file.bytes;
@@ -85,6 +89,7 @@ class _ViewerPageState extends State<ViewerPage> {
       _loading = false;
       _name = file.name;
       _markdown = markdown;
+      _anchors = markdown == null ? null : HeadingAnchors(headingTexts(markdown));
       _error = error;
     });
     if (markdown != null && _scroll.hasClients) _scroll.jumpTo(0);
@@ -150,7 +155,7 @@ class _ViewerPageState extends State<ViewerPage> {
         onOpen: _pick,
       );
     }
-    final anchors = _anchors = HeadingAnchors();
+    final anchors = _anchors!;
     final bottom = MediaQuery.paddingOf(context).bottom;
     return Scrollbar(
       controller: _scroll,

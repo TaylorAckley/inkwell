@@ -18,6 +18,10 @@ void main() {
       expect(html('\$\$\n\\frac{a}{b}\n\$\$\n\nAfter'), allOf(contains(r'<math display="true">\frac{a}{b}</math>'), contains('<p>After</p>')));
     });
 
+    test(r'escaped dollars inside $$display math$$', () {
+      expect(html(r'Cost: $$\text{cost \$5}$$'), contains(r'<math display="true">\text{cost \$5}</math>'));
+    });
+
     test('prices and escaped dollars stay text', () {
       expect(html(r'It costs $5 and $10.'), isNot(contains('<math')));
       expect(html(r'Price: \$x\$'), isNot(contains('<math')));
@@ -35,9 +39,20 @@ void main() {
       expect(html('Inline <!-- gone --> text'), isNot(contains('gone')));
     });
 
+    test('text after a closing comment is kept', () {
+      expect(html('<!-- note -->Visible'), allOf(contains('<p>Visible</p>'), isNot(contains('note'))));
+      expect(html('<!-- a\nb --> Shown **bold**'), contains('<p>Shown <strong>bold</strong></p>'));
+    });
+
     test('<br> breaks the line', () {
       // The HTML renderer puts a newline after each <br />.
       expect(html('one<br>two<BR/>three'), contains('<p>one<br />\ntwo<br />\nthree</p>'));
+    });
+
+    test('a line of only <br> tags breaks lines instead of showing them', () {
+      final out = html('<br>\n\nText\n\n<br/> <br>');
+      expect(out, isNot(contains('&lt;br')));
+      expect('<br />'.allMatches(out).length, 3);
     });
   });
 
@@ -54,12 +69,27 @@ void main() {
     });
 
     test('repeated headings get numbered', () {
-      final anchors = HeadingAnchors()
-        ..register('Intro')
-        ..register('Intro')
-        ..register('Intro');
-      expect(anchors.slugs, ['intro', 'intro-1', 'intro-2']);
+      expect(HeadingAnchors(['Intro', 'Intro', 'Intro']).slugs, ['intro', 'intro-1', 'intro-2']);
+      expect(HeadingAnchors(['Intro', 'Intro-1', 'Intro']).slugs, ['intro', 'intro-1', 'intro-2']);
     });
+
+    test('many repeated headings stay fast', () {
+      final anchors = HeadingAnchors(List.filled(20000, 'Intro'));
+      expect(anchors.slugs.last, 'intro-19999');
+    });
+
+    test('every render pass gets the same keys', () {
+      final anchors = HeadingAnchors(['A', 'B']);
+      final first = [anchors.register(), anchors.register()];
+      final second = [anchors.register(), anchors.register()];
+      expect(second, first);
+      expect(first.toSet().length, 2);
+    });
+  });
+
+  test('headingTexts finds the headings the renderer draws', () {
+    const doc = '# One\n\n> ## Two *em*\n\n```\n# not a heading\n```\n\nThree\n=====\n\n- ### Four';
+    expect(headingTexts(doc), ['One', 'Two em', 'Three', 'Four']);
   });
 
   group('highlightCode', () {

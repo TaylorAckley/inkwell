@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Signing keys belong outside the repository; this is a backstop.
+*.jks
+*.keystore

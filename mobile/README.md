@@ -67,13 +67,13 @@ Keep mobile releases marked as pre-releases. The desktop app updates from `relea
 
 ### Signing key
 
-The workflow signs with an upload keystore from four repository secrets: `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Make it once with `keytool` (it comes with Android Studio):
+The workflow signs with an upload keystore from four repository secrets: `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Make it once with `keytool` (it comes with Android Studio), outside the repository so it can't be committed by accident:
 
 ```bash
-keytool -genkey -v -keystore upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
-base64 -w0 upload.jks   # paste the output into ANDROID_KEYSTORE_BASE64
+keytool -genkey -v -keystore ~/inkwell-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+base64 -w0 ~/inkwell-upload.jks   # paste the output into ANDROID_KEYSTORE_BASE64
 ```
 
-Every update must be signed with the same key. If the keystore is lost, installed copies can't update and must be uninstalled first. Keep a backup somewhere safe, and never commit it (`android/.gitignore` ignores `*.jks` and `*.keystore`).
+Every update must be signed with the same key. If the keystore is lost, installed copies can't update and must be uninstalled first. Keep a backup somewhere safe, and never commit it (`mobile/.gitignore` ignores `*.jks` and `*.keystore` as a backstop).
 
 Without the secrets, release builds fall back to the debug key, so local `flutter build apk --release` still works.

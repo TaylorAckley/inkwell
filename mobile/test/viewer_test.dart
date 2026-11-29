@@ -111,6 +111,37 @@ void main() {
     expect(text('The End').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('#heading links still scroll after the theme changes', (tester) async {
+    final long = '[Go to end](#the-end)\n\n${List.filled(80, 'Filler paragraph.').join('\n\n')}\n\n## The End\n';
+    mockAndroid(tester, initial: file('long.md', long));
+    await tester.pumpWidget(InkwellViewerApp(files: FileChannel()));
+    await tester.pumpAndSettle();
+
+    // Switching to dark makes flutter_markdown_plus reparse the document.
+    tester.platformDispatcher.platformBrightnessTestValue = .dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await tester.pumpAndSettle();
+
+    await tester.tap(text('Go to end'));
+    await tester.pumpAndSettle();
+    expect(text('The End').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('ignores a slow load that a newer one overtook', (tester) async {
+    mockAndroid(tester, initial: file('first.md', '# First'));
+    await tester.pumpWidget(InkwellViewerApp(files: FileChannel()));
+    await tester.pumpAndSettle();
+
+    await fromAndroid(tester, 'fileLoading');
+    await fromAndroid(tester, 'fileOpened', {...file('stale.md', '# Stale'), 'superseded': true});
+    await tester.pump();
+    expect(text('Stale'), findsNothing);
+
+    await fromAndroid(tester, 'fileOpened', file('newest.md', '# Newest'));
+    await tester.pumpAndSettle();
+    expect(text('Newest'), findsOneWidget);
+  });
+
   testWidgets('shows why a file could not be opened', (tester) async {
     mockAndroid(tester, initial: {'name': 'huge.md', 'error': 'too_large'});
     await tester.pumpWidget(InkwellViewerApp(files: FileChannel()));
