@@ -2,6 +2,7 @@ package app.inkwell.viewer
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -95,14 +96,22 @@ class MainActivity : FlutterActivity() {
     private fun sourceOf(intent: Intent?): Source? {
         if (intent == null) return null
         return when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data?.let { Source.File(it) }
-            Intent.ACTION_SEND -> sharedStream(intent)?.let { Source.File(it) }
+            Intent.ACTION_VIEW -> intent.data?.let { fileSource(it) }
+            Intent.ACTION_SEND -> sharedStream(intent)?.let { fileSource(it) }
                 ?: intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
                     Source.Text(intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: "Shared text", it)
                 }
             else -> null
         }
     }
+
+    /**
+     * Only content:// links. The intent filters ask for those, but another
+     * app can name this activity directly and pass file:///data/data/... ,
+     * which openInputStream would read with this app's own permissions.
+     */
+    private fun fileSource(uri: Uri): Source? =
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) Source.File(uri) else null
 
     private fun sharedStream(intent: Intent): Uri? =
         if (Build.VERSION.SDK_INT >= 33) {

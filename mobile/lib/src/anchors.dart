@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 
-final RegExp _slugChar = RegExp(r'[\p{L}\p{N} _-]', unicode: true);
+// Rust's char::is_alphanumeric, which the desktop slugs with: Alphabetic
+// (letters plus vowel signs such as Devanagari ि) or Numeric.
+final RegExp _slugChar = RegExp(r'[\p{Alphabetic}\p{N} _-]', unicode: true);
 
 /// GitHub-style heading slug, the same as the desktop app's: lowercase,
 /// punctuation dropped, spaces to dashes.

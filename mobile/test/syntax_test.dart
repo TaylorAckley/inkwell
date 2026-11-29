@@ -66,6 +66,8 @@ void main() {
       expect(slugify('Hello, World!'), 'hello-world');
       expect(slugify('Café au lait'), 'café-au-lait');
       expect(slugify('snake_case and-dash'), 'snake_case-and-dash');
+      // Vowel signs aren't letters, but the desktop keeps them.
+      expect(slugify('हिंदी गाइड'), 'हिंदी-गाइड');
     });
 
     test('repeated headings get numbered', () {
