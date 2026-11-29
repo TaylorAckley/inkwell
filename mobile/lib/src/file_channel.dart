@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// A file from the Android side: its name and bytes, or why it couldn't be
