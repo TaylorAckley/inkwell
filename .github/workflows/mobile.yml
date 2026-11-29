@@ -39,7 +39,7 @@ jobs:
           channel: stable
           cache: true
 
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
 
       - run: flutter analyze
 
@@ -50,9 +50,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: inkwell-viewer-apk
-          # pubspec.lock too, until one is committed: it pins what this run resolved.
-          path: |
-            mobile/build/app/outputs/flutter-apk/app-release.apk
-            mobile/pubspec.lock
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
