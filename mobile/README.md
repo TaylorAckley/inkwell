@@ -1,0 +1,79 @@
+# Inkwell for Android
+
+A Markdown viewer for Android, written in Flutter. It doesn't edit or browse folders. It opens one file at a time and renders it the way the desktop preview does.
+
+## What it does
+
+- **Opening files:** Inkwell appears under "Open with" for Markdown files from OneDrive, Files, email attachments and other apps, and as a "Share" target. Started from the home screen, it offers the system file picker.
+- **Rendering:** GitHub-flavoured Markdown (tables, task lists, strikethrough, autolinks, footnotes), code blocks with syntax highlighting, `$inline$`, `$$display$$`, `$$` blocks and ```` ```math ```` blocks. YAML front matter and HTML comments are hidden, and `<br>` breaks the line.
+- **Look:** the desktop preview's colours and type, light or dark to match the phone.
+- **Links:** web and email links open in their apps, and `#heading` links scroll to the heading. Text can be selected and copied.
+- **Limits:** files up to 5 MB, as UTF-8 or UTF-16 with a byte-order mark.
+
+Not supported:
+
+- Images stored next to the file. Android only lets an app read the one file it was given. Web images and `data:` images work.
+- Mermaid diagrams, which show as code.
+- Raw HTML other than comments and `<br>`, which shows as written.
+
+Because apps often label `.md` files `text/plain`, Inkwell also shows up under "Open with" for plain text files.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `lib/main.dart` | App setup |
+| `lib/src/viewer_page.dart` | The screen: opening files, link handling, empty and error states |
+| `lib/src/markdown_view.dart` | Rendering: headings, code highlighting, math, images |
+| `lib/src/syntax.dart` | Math and HTML-comment syntax added to GitHub-flavoured Markdown |
+| `lib/src/theme.dart` | The desktop palette and type |
+| `lib/src/document.dart` | Decoding bytes, stripping front matter |
+| `lib/src/anchors.dart` | Heading slugs for `#links` |
+| `lib/src/file_channel.dart` | The channel to `MainActivity.kt` |
+| `android/app/src/main/AndroidManifest.xml` | "Open with" and "Share" registration |
+| `android/app/src/main/kotlin/app/inkwell/viewer/MainActivity.kt` | Reads opened, shared and picked files |
+
+## Develop
+
+Needs Flutter 3.50.1 and the Android SDK. With a phone connected (USB debugging on) or an emulator running:
+
+```bash
+cd mobile
+flutter pub get
+flutter test
+flutter run
+```
+
+To try "Open with" from the emulator, push a file and open it from the Files app:
+
+```bash
+adb push notes.md /sdcard/Download/
+```
+
+The Mobile workflow runs `flutter analyze`, `flutter test` and a release build on every pull request that touches `mobile/`. The APK it attaches to the run is signed with a debug key, which is fine for trying a change but can't update an installed release.
+
+## Release
+
+1. Bump `version:` in `pubspec.yaml`: the name, and the number after `+`, which must go up every release or Android refuses the update (`0.1.0+1` → `0.1.1+2`).
+2. Merge to main, then tag the merged commit and push the tag:
+
+   ```bash
+   git fetch origin && git tag mobile-v0.1.1 origin/main && git push origin mobile-v0.1.1
+   ```
+
+3. The Mobile release workflow builds a signed APK and attaches it to a draft pre-release. Publish the draft and install the APK on the phone. Android asks once to allow installs from the browser or file manager.
+
+Keep mobile releases marked as pre-releases. The desktop app updates from `releases/latest`, which never points at a pre-release. Publishing a pre-release also doesn't trigger the WinGet workflow.
+
+### Signing key
+
+The workflow signs with an upload keystore from four repository secrets: `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Make it once with `keytool` (it comes with Android Studio):
+
+```bash
+keytool -genkey -v -keystore upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+base64 -w0 upload.jks   # paste the output into ANDROID_KEYSTORE_BASE64
+```
+
+Every update must be signed with the same key. If the keystore is lost, installed copies can't update and must be uninstalled first. Keep a backup somewhere safe, and never commit it (`android/.gitignore` ignores `*.jks` and `*.keystore`).
+
+Without the secrets, release builds fall back to the debug key, so local `flutter build apk --release` still works.
