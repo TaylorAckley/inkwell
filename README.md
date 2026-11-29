@@ -26,6 +26,10 @@ winget install TaylorAckley.Inkwell
 
 Or download the installer from the [latest release](https://github.com/TaylorAckley/inkwell/releases/latest). Either way, Inkwell updates itself after that.
 
+## Android
+
+`mobile/` is a read-only Inkwell for Android, written in Flutter. It shows up under "Open with" for Markdown files (from OneDrive, Files, email and so on) and renders them in the desktop preview's style. See [mobile/README.md](mobile/README.md).
+
 ## Claude
 
 Inkwell can use Claude with your own API key from [console.anthropic.com](https://console.anthropic.com/settings/keys) (billed by Anthropic, separately from a Claude subscription). The key is stored in Windows Credential Manager and only the Rust side reads it; text leaves your machine only when you use one of these:
@@ -96,6 +100,7 @@ The workflow reads the signing key from the `TAURI_SIGNING_PRIVATE_KEY` reposito
 | `src/rich.ts` | Lazy KaTeX and Mermaid rendering with caches |
 | `src/editor-theme.ts` | CodeMirror theme and highlight style |
 | `src/styles.css` | Design tokens (light/dark), chrome, preview typography |
+| `mobile/` | The Android viewer (Flutter) |
 
 ## License
 

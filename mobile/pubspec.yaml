@@ -1,0 +1,27 @@
+name: inkwell_viewer
+description: "Inkwell for Android: opens and reads Markdown files."
+publish_to: "none"
+
+# name+code. The release workflow checks a mobile-vX.Y.Z tag against the name;
+# bump the code (after the +) on every release so Android accepts the update.
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_markdown_plus: ^1.0.12
+  flutter_math_fork: ^0.7.4
+  markdown: ^7.3.1
+  re_highlight: ^0.0.3
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
