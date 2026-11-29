@@ -36,7 +36,8 @@ void main() {
     });
 
     test('<br> breaks the line', () {
-      expect(html('one<br>two<BR/>three'), contains('one<br />two<br />three'));
+      // The HTML renderer puts a newline after each <br />.
+      expect(html('one<br>two<BR/>three'), contains('<p>one<br />\ntwo<br />\nthree</p>'));
     });
   });
 
