@@ -72,6 +72,7 @@ class _ViewerPageState extends State<ViewerPage> {
     // A slow load (a OneDrive download, say) that finished after a newer one.
     if (file.superseded) return;
     String? markdown;
+    HeadingAnchors? anchors;
     String? error;
     final bytes = file.bytes;
     if (file.error == 'too_large') {
@@ -81,7 +82,9 @@ class _ViewerPageState extends State<ViewerPage> {
     } else {
       try {
         markdown = markdownFromBytes(bytes);
+        anchors = HeadingAnchors(headingTexts(markdown));
       } on FormatException catch (e) {
+        markdown = null;
         error = '${file.name}: ${e.message}';
       }
     }
@@ -89,7 +92,7 @@ class _ViewerPageState extends State<ViewerPage> {
       _loading = false;
       _name = file.name;
       _markdown = markdown;
-      _anchors = markdown == null ? null : HeadingAnchors(headingTexts(markdown));
+      _anchors = anchors;
       _error = error;
     });
     if (markdown != null && _scroll.hasClients) _scroll.jumpTo(0);

@@ -82,7 +82,7 @@ class MathBlockSyntax extends md.BlockSyntax {
 class MathInlineSyntax extends md.InlineSyntax {
   MathInlineSyntax()
       : super(
-          r'\$\$((?:\.|[^\$\n])+?)\$\$|\$(?![\s$])((?:\.|[^\$\n])+?)(?<![\s\])\$(?!\d)',
+          r'\$\$((?:\\.|[^\\$\n])+?)\$\$|\$(?![\s$])((?:\\.|[^\\$\n])+?)(?<![\s\\])\$(?!\d)',
           startCharacter: 0x24,
         );
 
