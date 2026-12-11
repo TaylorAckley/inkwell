@@ -419,6 +419,17 @@ button {
 .sb-item.is-file .sb-icon {
   font-size: 12px;
 }
+/* With several folders open, each is a top-level row. */
+#tree .sb-item.is-root {
+  font-weight: 600;
+  color: var(--heading);
+}
+#tree .sb-item.is-root .sb-meta {
+  font-weight: normal;
+}
+#tree .sb-item.is-root:not(:first-child) {
+  margin-top: 4px;
+}
 #tree .sb-item.is-other .sb-name {
   color: var(--muted);
 }

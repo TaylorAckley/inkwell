@@ -59,3 +59,18 @@ export function invalidName(name: string) {
 export async function copyText(text: string) {
   await navigator.clipboard.writeText(text);
 }
+
+/** A folder's name, or the whole path for a drive (C:\\). */
+export function folderName(dir: string) {
+  return fileName(dir.replace(/[\\/]+$/, "")) || dir;
+}
+
+/**
+ * How results name the open folder `root` among `roots`: its name, led by
+ * its parent's when another open folder has the same name ("a/notes", "b/notes").
+ */
+export function rootLabel(root: string, roots: string[]) {
+  const name = folderName(root);
+  const twin = roots.some((r) => !samePath(r, root) && folderName(r).toLowerCase() === name.toLowerCase());
+  return twin ? `${folderName(dirName(root))}/${name}` : name;
+}

@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import { fileName, dirName, relativePath } from "./prefs";
+import { fileName, dirName, relativePath, isInside, rootLabel } from "./prefs";
 
 type Hit = { path: string; line: number; col: number; len: number; text: string; offset: number };
 type Result = { hits: Hit[]; files: number; skipped: number; truncated: boolean };
 
 export type SearchHost = {
-  root(): string | null;
+  /** The sidebar's folders. */
+  roots(): string[];
   /** Open `path` with the match at (line, column, length) selected. */
   openAt(path: string, line: number, col: number, len: number): void;
 };
@@ -15,7 +16,17 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 /** Context shown before the match, so the match stays visible in a narrow sidebar. */
 const LEAD = 24;
 
-/** The sidebar's Search panel: text search across every document (markdown, text, log) in the folder. */
+/** Where `path` is, for a result's file row: its folder relative to its root, led by the root's name with several roots. */
+function location(path: string, roots: string[]) {
+  const root = roots.filter((r) => isInside(path, r)).sort((a, b) => b.length - a.length)[0];
+  if (!root) return dirName(path);
+  const rel = relativePath(root, dirName(path));
+  if (roots.length === 1) return rel === "." ? "" : rel;
+  const name = rootLabel(root, roots);
+  return rel === "." ? name : `${name}/${rel}`;
+}
+
+/** The sidebar's Search panel: text search across every document (markdown, text, log) in the sidebar's folders. */
 export function createSearch(host: SearchHost) {
   const input = $<HTMLInputElement>("search-input");
   const caseBtn = $<HTMLButtonElement>("search-case");
@@ -52,7 +63,7 @@ export function createSearch(host: SearchHost) {
     return row;
   }
 
-  function render(result: Result, root: string) {
+  function render(result: Result, roots: string[]) {
     const rows: HTMLElement[] = [];
     let last = "";
     const files = new Set(result.hits.map((h) => h.path)).size;
@@ -63,8 +74,7 @@ export function createSearch(host: SearchHost) {
         head.className = "sb-item sr-file";
         head.title = hit.path;
         const name = Object.assign(document.createElement("span"), { className: "sb-name", textContent: fileName(hit.path) });
-        const rel = relativePath(root, dirName(hit.path));
-        const where = Object.assign(document.createElement("span"), { className: "sb-meta", textContent: rel === "." ? "" : rel });
+        const where = Object.assign(document.createElement("span"), { className: "sb-meta", textContent: location(hit.path, roots) });
         head.append(Object.assign(document.createElement("span"), { className: "glyph sb-icon", innerHTML: "&#xE8A5;" }), name, where);
         head.addEventListener("click", () => host.openAt(hit.path, hit.line, hit.offset + hit.col, hit.len));
         rows.push(head);
@@ -83,9 +93,9 @@ export function createSearch(host: SearchHost) {
 
   async function run() {
     const query = input.value;
-    const root = host.root();
+    const roots = host.roots();
     const mySeq = ++seq;
-    if (!root) {
+    if (!roots.length) {
       results.replaceChildren();
       return setStatus("Open a folder to search it");
     }
@@ -94,8 +104,8 @@ export function createSearch(host: SearchHost) {
       return setStatus(query ? "Type at least 2 characters" : "");
     }
     setStatus("Searching…");
-    const result = await invoke<Result>("search_folder", { root, query, matchCase });
-    if (mySeq === seq) render(result, root);
+    const result = await invoke<Result>("search_folder", { roots, query, matchCase });
+    if (mySeq === seq) render(result, roots);
   }
 
   function schedule(delay = 220) {
@@ -130,7 +140,7 @@ export function createSearch(host: SearchHost) {
       input.focus();
       input.select();
     },
-    /** Re-run after the folder changes or files are saved. */
+    /** Re-run after the folders change or files are saved. */
     refresh: () => input.value && schedule(0),
   };
 }

@@ -96,7 +96,51 @@ pub async fn rename_path(from: PathBuf, to: PathBuf) -> Result<(), String> {
     if to.exists() && !case_only {
         return Err(format!("{} already exists", to.display()));
     }
-    fs::rename(&from, &to).map_err(|e| err("rename", &from, e))
+    match fs::rename(&from, &to) {
+        // Another drive (dragging between sidebar folders on different drives): copy, then delete.
+        Err(e) if e.kind() == ErrorKind::CrossesDevices => move_across(&from, &to).map_err(|e| err("move", &from, e)),
+        r => r.map_err(|e| err("rename", &from, e)),
+    }
+}
+
+/// Move `from` to `to` on another drive by copying it, then deleting the
+/// original. `to` must not exist. If the copy fails partway, the partial copy
+/// is removed and the original is left alone.
+fn move_across(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    let is_dir = fs::symlink_metadata(from)?.is_dir();
+    if is_dir {
+        fs::create_dir(to)?; // from here on, `to` is ours to clean up
+        if let Err(e) = copy_into(from, to) {
+            let _ = fs::remove_dir_all(to);
+            return Err(e);
+        }
+        fs::remove_dir_all(from)
+    } else {
+        if let Err(e) = fs::copy(from, to) {
+            let _ = fs::remove_file(to);
+            return Err(e);
+        }
+        fs::remove_file(from)
+    }
+}
+
+/// Copy everything in the folder `from` into the empty folder `to`.
+/// Symlinked folders aren't followed (copying one fails), so a link cycle can't loop.
+fn copy_into(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            fs::create_dir(&target)?;
+            copy_into(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Move to the Recycle Bin rather than deleting outright.
@@ -226,8 +270,36 @@ pub fn open_in_editor(name: String, path: PathBuf) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::runnable;
+    use super::{move_across, runnable};
+    use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn moves_folders_by_copying() {
+        let dir = std::env::temp_dir().join(format!("inkwell-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir); // left over from a failed run
+        fs::create_dir_all(dir.join("a").join("sub")).unwrap();
+        fs::write(dir.join("a").join("one.md"), "one").unwrap();
+        fs::write(dir.join("a").join("sub").join("two.md"), "two").unwrap();
+        fs::write(dir.join("loose.md"), "loose").unwrap();
+
+        move_across(&dir.join("a"), &dir.join("b")).unwrap();
+        assert!(!dir.join("a").exists());
+        assert_eq!(fs::read_to_string(dir.join("b").join("one.md")).unwrap(), "one");
+        assert_eq!(fs::read_to_string(dir.join("b").join("sub").join("two.md")).unwrap(), "two");
+
+        move_across(&dir.join("loose.md"), &dir.join("b").join("loose.md")).unwrap();
+        assert!(!dir.join("loose.md").exists());
+        assert_eq!(fs::read_to_string(dir.join("b").join("loose.md")).unwrap(), "loose");
+
+        // Moving onto something that exists fails, and leaves both alone.
+        fs::create_dir_all(dir.join("c")).unwrap();
+        fs::write(dir.join("c").join("keep.md"), "keep").unwrap();
+        assert!(move_across(&dir.join("b"), &dir.join("c")).is_err());
+        assert!(dir.join("b").join("one.md").exists());
+        assert!(dir.join("c").join("keep.md").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn refuses_programs_and_scripts() {

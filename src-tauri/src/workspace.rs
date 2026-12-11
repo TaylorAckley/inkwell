@@ -1,6 +1,7 @@
 //! Folder-wide features: the file list behind quick open, text search across
-//! the folder, and saving pasted images next to the document.
+//! the sidebar's folders, and saving pasted images next to the document.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -15,9 +16,10 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Lines longer than this are sent as a window around the match.
 const MAX_LINE: usize = 600;
 
-/// Every document under `root`, skipping the same folders as the sidebar.
-/// Symlinked folders aren't followed, so link cycles can't trap the walk.
-fn walk(root: &Path) -> Vec<PathBuf> {
+/// Every document under `root`, skipping the same folders as the sidebar,
+/// stopping at `limit` files. Symlinked folders aren't followed, so link
+/// cycles can't trap the walk.
+fn walk(root: &Path, limit: usize) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -33,7 +35,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
                 stack.push(entry.path());
             } else if kind.is_file() && crate::is_document(&name) {
                 out.push(entry.path());
-                if out.len() >= MAX_FILES {
+                if out.len() >= limit {
                     return out;
                 }
             }
@@ -43,9 +45,29 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Every document under any of `roots` (the sidebar's folders), root by
+/// root, at most `MAX_FILES` in all. A file under two roots (one folder
+/// inside another) is listed once, under the first.
+fn walk_all(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for root in roots {
+        for path in walk(root, MAX_FILES - out.len()) {
+            // Windows paths are case-insensitive.
+            if seen.insert(path.to_string_lossy().to_lowercase()) {
+                out.push(path);
+            }
+        }
+        if out.len() >= MAX_FILES {
+            break;
+        }
+    }
+    out
+}
+
 #[tauri::command]
-pub async fn list_markdown(root: PathBuf) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || walk(&root).into_iter().map(|p| p.display().to_string()).collect())
+pub async fn list_markdown(roots: Vec<PathBuf>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || walk_all(&roots).into_iter().map(|p| p.display().to_string()).collect())
         .await
         .unwrap_or_default()
 }
@@ -103,16 +125,18 @@ fn ceil_char(s: &str, mut i: usize) -> usize {
     i
 }
 
-/// Bumped by every search, so a superseded search stops early.
+/// Bumped by every search, so a superseded search stops early. Searches
+/// start it at 1 and up; generation 0 is never superseded (tests use it, as
+/// tests running in parallel would supersede each other's searches).
 static SEARCH_GEN: AtomicU64 = AtomicU64::new(0);
 
-fn search(root: &Path, query: &str, match_case: bool, generation: u64) -> SearchResult {
+fn search(roots: &[PathBuf], query: &str, match_case: bool, generation: u64) -> SearchResult {
     let needle = if match_case { query.to_string() } else { fold(query) };
     let mut hits = Vec::new();
     let mut files = 0;
     let mut skipped = 0;
-    for path in walk(root) {
-        if SEARCH_GEN.load(Ordering::Relaxed) != generation || hits.len() >= MAX_HITS {
+    for path in walk_all(roots) {
+        if (generation != 0 && SEARCH_GEN.load(Ordering::Relaxed) != generation) || hits.len() >= MAX_HITS {
             return SearchResult { hits, files, skipped, truncated: true };
         }
         let Ok(meta) = fs::metadata(&path) else { continue };
@@ -153,11 +177,11 @@ fn search(root: &Path, query: &str, match_case: bool, generation: u64) -> Search
     SearchResult { hits, files, skipped, truncated }
 }
 
-/// Find `query` in every document under `root` (first match per line).
+/// Find `query` in every document under any of `roots` (first match per line).
 #[tauri::command]
-pub async fn search_folder(root: PathBuf, query: String, match_case: bool) -> SearchResult {
+pub async fn search_folder(roots: Vec<PathBuf>, query: String, match_case: bool) -> SearchResult {
     let generation = SEARCH_GEN.fetch_add(1, Ordering::Relaxed) + 1;
-    tauri::async_runtime::spawn_blocking(move || search(&root, &query, match_case, generation))
+    tauri::async_runtime::spawn_blocking(move || search(&roots, &query, match_case, generation))
         .await
         .unwrap_or(SearchResult { hits: Vec::new(), files: 0, skipped: 0, truncated: false })
 }
@@ -253,15 +277,43 @@ mod tests {
         // Logs are searched too, even when they aren't UTF-8.
         fs::write(dir.join("e.log"), b"caf\xE9 needle\n").unwrap();
 
-        let gen = SEARCH_GEN.fetch_add(1, Ordering::Relaxed) + 1;
-        let r = search(&dir, "needle", false, gen);
+        let r = search(std::slice::from_ref(&dir), "needle", false, 0);
         assert_eq!(r.hits.len(), 3);
         assert_eq!(r.skipped, 0);
         assert_eq!((r.hits[0].line, r.hits[0].col, r.hits[0].len), (2, 9, 6));
         assert_eq!((r.hits[1].line, r.hits[1].col), (1, 5));
         assert_eq!(r.hits[2].line, 2);
-        let r = search(&dir, "needle", true, gen);
+        let r = search(std::slice::from_ref(&dir), "needle", true, 0);
         assert_eq!(r.hits.len(), 2);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lists_and_searches_several_roots() {
+        let base = std::env::temp_dir().join(format!("inkwell-roots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base); // left over from a failed run
+        let (one, two) = (base.join("one"), base.join("two"));
+        fs::create_dir_all(one.join("inner")).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        fs::write(one.join("a.md"), "needle\n").unwrap();
+        fs::write(one.join("inner").join("b.md"), "needle\n").unwrap();
+        fs::write(two.join("c.md"), "needle\n").unwrap();
+
+        // Roots stay in the order given; a root inside another adds no duplicates,
+        // even when it's spelled in different case.
+        let inner = PathBuf::from(one.join("inner").to_string_lossy().to_uppercase());
+        let files = walk_all(&[two.clone(), one.clone(), inner]);
+        let names: Vec<_> = files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["c.md", "a.md", "b.md"]);
+
+        let r = search(&[one.clone(), two.clone(), one.join("inner")], "needle", false, 0);
+        assert_eq!(r.hits.len(), 3);
+        assert_eq!(r.files, 3);
+        assert!(r.hits[2].path.ends_with("c.md"));
+
+        // A root that's gone is skipped, not an error.
+        assert_eq!(walk_all(&[base.join("missing"), two.clone()]).len(), 1);
+        assert!(walk_all(&[]).is_empty());
+        fs::remove_dir_all(&base).unwrap();
     }
 }
