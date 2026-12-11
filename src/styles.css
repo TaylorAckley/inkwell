@@ -1916,3 +1916,14 @@ button {
 #update-notice span {
   margin-right: 4px;
 }
+
+/* CSV / TSV: each column in its own color, header row bold. */
+.csv-header {
+  font-weight: 700;
+}
+.csv-c0 { color: var(--fg); }
+.csv-c1 { color: var(--syn-function); }
+.csv-c2 { color: var(--syn-string); }
+.csv-c3 { color: var(--syn-number); }
+.csv-c4 { color: var(--syn-keyword); }
+.csv-c5 { color: var(--syn-type); }

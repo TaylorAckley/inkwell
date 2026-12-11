@@ -1,14 +1,17 @@
 // Plain text and log files: no markdown parsing and no preview. Logs also
 // get line numbers, no wrapping, and colored levels and timestamps.
 
+import { isCodePath, isDataPath } from "./code";
 import { Decoration, EditorView, MatchDecorator, ViewPlugin, lineNumbers, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
-export type Kind = "markdown" | "text" | "log";
+export type Kind = "markdown" | "text" | "log" | "code" | "data";
 
 export function kindOf(path: string | null): Kind {
   if (!path) return "markdown";
   if (/\.log$/i.test(path)) return "log";
   if (/\.txt$/i.test(path)) return "text";
+  if (isDataPath(path)) return "data";
+  if (isCodePath(path)) return "code";
   return "markdown";
 }
 

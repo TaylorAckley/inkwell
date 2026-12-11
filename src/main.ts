@@ -45,6 +45,7 @@ import { copy, editorItems, loadEditors, pathItems, reportError, run, toast } fr
 import { copyRich, previewHtml, selectionIn, standaloneHtml } from "./export";
 import { WELCOME } from "./welcome";
 import { kindOf, logExtensions, type Kind } from "./plaintext";
+import { CODE_EXTENSIONS, DATA_EXTENSIONS, codeExtensions, codeLabel, dataExtensions } from "./code";
 import { startUpdates } from "./updater";
 
 type Mode = "edit" | "split" | "preview";
@@ -158,12 +159,27 @@ function stateOf(d: Doc): EditorState | null {
   return d === doc ? view.state : d.state;
 }
 
+function kindLabel(d: Doc): string {
+  switch (d.kind) {
+    case "log":
+      return "Log";
+    case "text":
+      return "Plain text";
+    case "data":
+      return /\.tsv$/i.test(d.path ?? "") ? "TSV" : "CSV";
+    case "code":
+      return codeLabel(d.path);
+    default:
+      return "";
+  }
+}
+
 function updateTitle() {
   const name = fileName(doc.path);
   $("doc-title").textContent = name;
   $("dirty-dot").classList.toggle("on", doc.dirty);
   $("st-path").textContent = doc.path ?? "Not saved";
-  $("st-eol").textContent = [doc.kind === "log" ? "Log" : doc.kind === "text" ? "Plain text" : "", doc.crlf ? "CRLF" : "LF", doc.readOnly ? "Read-only (not UTF-8)" : ""]
+  $("st-eol").textContent = [kindLabel(doc), doc.crlf ? "CRLF" : "LF", doc.readOnly ? "Read-only (not UTF-8)" : ""]
     .filter(Boolean)
     .join("  ·  ");
   void appWindow.setTitle(`${doc.dirty ? "• " : ""}${name} — Inkwell`);
@@ -217,13 +233,15 @@ function restorePosition(path: string) {
 // ---------------------------------------------------------------------------
 // Editor
 
-/** What differs between markdown, plain text and logs; swapped in place when Save As changes the kind. */
+/** What differs between markdown, plain text, logs, code and data; swapped in place when Save As changes the kind. */
 const kindConf = new Compartment();
 
 function kindExtensions(d: Doc) {
   const readOnly = d.readOnly ? [EditorState.readOnly.of(true)] : [];
   if (d.kind === "log") return [...logExtensions, readOnly];
   if (d.kind === "text") return [EditorView.lineWrapping, readOnly];
+  if (d.kind === "data") return [...dataExtensions(d.path), readOnly];
+  if (d.kind === "code") return [...codeExtensions(d.path, () => d.kind === "code" && stateOf(d) && reconfigure(d)), readOnly];
   return [
     EditorView.lineWrapping,
     // Includes the markdown keymap: Enter continues lists, tasks and quotes;
@@ -779,7 +797,7 @@ function applyLayout() {
   workspace.dataset.mode = shown;
   const segmented = document.querySelector<HTMLElement>(".segmented")!;
   segmented.classList.toggle("disabled", isPlain(doc));
-  segmented.title = isPlain(doc) ? "Plain text files have no preview" : "";
+  segmented.title = isPlain(doc) ? "Only markdown files have a preview" : "";
   for (const b of segmented.querySelectorAll<HTMLButtonElement>("button")) {
     b.classList.toggle("active", b.dataset.mode === shown);
     b.disabled = isPlain(doc);
@@ -935,9 +953,11 @@ async function openDialog() {
     directory: false,
     defaultPath: doc.path ? dirName(doc.path) : undefined,
     filters: [
-      { name: "Documents", extensions: ["md", "markdown", "mdown", "mkd", "txt", "log"] },
+      { name: "Documents", extensions: ["md", "markdown", "mdown", "mkd", "txt", "log", ...DATA_EXTENSIONS, ...CODE_EXTENSIONS] },
       { name: "Markdown", extensions: ["md", "markdown", "mdown", "mkd"] },
       { name: "Text and logs", extensions: ["txt", "log"] },
+      { name: "Code and config", extensions: CODE_EXTENSIONS },
+      { name: "CSV and TSV", extensions: DATA_EXTENSIONS },
       { name: "All files", extensions: ["*"] },
     ],
   });
@@ -960,7 +980,12 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
     const textFilter = { name: "Plain text", extensions: ["txt", "log"] };
     path = await save({
       defaultPath: d.path ?? "Untitled.md",
-      filters: isPlain(d) ? [textFilter, markdownFilter] : [markdownFilter, textFilter],
+      filters:
+        d.kind === "code" || d.kind === "data"
+          ? [{ name: "All files", extensions: ["*"] }, markdownFilter, textFilter]
+          : isPlain(d)
+            ? [textFilter, markdownFilter]
+            : [markdownFilter, textFilter],
     });
     if (!path) return false;
   }

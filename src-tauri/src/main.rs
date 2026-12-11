@@ -27,10 +27,39 @@ fn mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// Files Inkwell lists and searches: markdown, plus plain text and logs.
+/// Extensions Inkwell lists and searches. Keep in step with src/code.ts.
+const DOCUMENT_EXTENSIONS: &[&str] = &[
+    // Markdown, text, logs, data
+    "md", "markdown", "mdown", "mkd", "txt", "log", "csv", "tsv",
+    // Web
+    "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "vue", "svelte", "astro",
+    "html", "htm", "css", "scss", "sass", "less", "graphql", "gql",
+    // Data and config
+    "json", "jsonc", "json5", "webmanifest", "xml", "svg", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "env",
+    // Scripts
+    "py", "pyw", "ps1", "psm1", "psd1", "sh", "bash", "zsh", "bat", "cmd", "sql",
+    // Other languages
+    "rs", "go", "java", "kt", "cs", "rb", "php", "lua", "swift", "c", "h", "cpp", "hpp", "diff", "patch",
+];
+
+/// Extensionless or dot-named files Inkwell lists.
+const DOCUMENT_NAMES: &[&str] = &[
+    "dockerfile", "makefile", ".gitignore", ".gitattributes", ".dockerignore", ".editorconfig",
+    ".npmrc", ".nvmrc", ".prettierrc", ".eslintrc", ".babelrc",
+];
+
+/// .env, .env.local, .env.production…
+fn is_env_file(lower: &str) -> bool {
+    lower == ".env" || lower.starts_with(".env.")
+}
+
+/// Files Inkwell lists and searches: markdown, text, logs, data, code and config.
 fn is_document(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    [".md", ".markdown", ".mdown", ".mkd", ".txt", ".log"].iter().any(|ext| lower.ends_with(ext))
+    if is_env_file(&lower) || DOCUMENT_NAMES.contains(&lower.as_str()) {
+        return true;
+    }
+    lower.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && DOCUMENT_EXTENSIONS.contains(&ext))
 }
 
 /// Larger files would make the editor sluggish; open them elsewhere.
@@ -55,8 +84,13 @@ fn decode(bytes: &[u8]) -> (String, bool) {
 }
 
 /// Dotfiles and build/dependency folders, which the sidebar and search ignore.
-fn skipped(name: &str) -> bool {
-    name.starts_with('.') || matches!(name, "node_modules" | "target")
+/// Folders and files the sidebar and search leave out: dotfiles (except
+/// the config files Inkwell opens) and build/dependency folders.
+fn skipped(name: &str, dir: bool) -> bool {
+    if matches!(name, "node_modules" | "target") {
+        return true;
+    }
+    name.starts_with('.') && (dir || !is_document(name))
 }
 
 /// Render markdown to sanitized HTML. Runs off the main thread (async command)
@@ -153,10 +187,10 @@ async fn list_dir(path: PathBuf) -> Result<Vec<DirEntry>, String> {
         .filter_map(Result::ok)
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            if skipped(&name) {
+            let dir = e.file_type().ok()?.is_dir();
+            if skipped(&name, dir) {
                 return None;
             }
-            let dir = e.file_type().ok()?.is_dir();
             if !dir && !is_document(&name) {
                 return None;
             }
@@ -291,7 +325,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, is_document};
+    use super::{decode, is_document, skipped};
 
     #[test]
     fn decodes_utf8_utf16_and_other_bytes() {
@@ -305,10 +339,25 @@ mod tests {
     }
 
     #[test]
-    fn lists_text_and_logs() {
-        for name in ["a.md", "B.MARKDOWN", "notes.txt", "app.LOG"] {
+    fn lists_documents_code_and_config() {
+        for name in [
+            "a.md", "B.MARKDOWN", "notes.txt", "app.LOG", "data.csv", "package.json", "main.ts", "App.tsx", "build.ps1",
+            "script.py", ".env", ".env.local", ".ENV.production", "prod.env", "Dockerfile", ".gitignore",
+        ] {
             assert!(is_document(name), "{name}");
         }
-        assert!(!is_document("photo.png"));
+        for name in ["photo.png", "app.exe", ".envrc", ".json", "json"] {
+            assert!(!is_document(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn skips_dot_folders_but_not_config_files() {
+        assert!(skipped(".git", true));
+        assert!(skipped(".env", true)); // a Python virtualenv folder
+        assert!(!skipped(".env", false));
+        assert!(skipped(".DS_Store", false));
+        assert!(skipped("node_modules", true));
+        assert!(!skipped("src", true));
     }
 }

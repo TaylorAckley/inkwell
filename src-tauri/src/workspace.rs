@@ -25,10 +25,10 @@ fn walk(root: &Path) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if crate::skipped(&name) {
+            let Ok(kind) = entry.file_type() else { continue };
+            if crate::skipped(&name, kind.is_dir()) {
                 continue;
             }
-            let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
                 stack.push(entry.path());
             } else if kind.is_file() && crate::is_document(&name) {
