@@ -1908,7 +1908,7 @@ void getCurrentWebview().onDragDropEvent((e) => {
   else void openDropped(e.payload.paths.filter((p) => !IMAGE_FILE.test(p)));
 });
 
-/** Dropped files open in tabs; a dropped folder becomes the sidebar's folder (several dropped together all open). */
+/** Dropped files open in tabs; dropped folders are added to the sidebar beside the ones already there. */
 async function openDropped(paths: string[]) {
   const dirs: string[] = [];
   for (const p of paths) {
@@ -1916,8 +1916,7 @@ async function openDropped(paths: string[]) {
     else await openPath(p);
   }
   if (dirs.length === 0) return;
-  sidebar.openFolder(dirs[0]);
-  if (dirs.length > 1) sidebar.addFolders(dirs.slice(1));
+  sidebar.addFolders(dirs);
   showPanel("files");
 }
 

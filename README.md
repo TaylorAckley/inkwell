@@ -8,7 +8,7 @@ A fast markdown editor and viewer for Windows, built with Rust and Tauri 2.
 - **Math and diagrams:** `$inline$`, `$$display$$` and ```` ```math ```` blocks render with KaTeX, and ```` ```mermaid ```` blocks render with Mermaid. Both load only when a document uses them.
 - **Tabs:** IDE-style tabs with temporary preview tabs, Ctrl+Tab switching, drag to reorder and session restore. Background tabs load only when first shown.
 - **Sidebar (Ctrl+\\):** files (recent plus a folder tree), an outline of the document (Ctrl+Shift+O), folder search (Ctrl+Shift+F) and the Ask panel.
-- **Several folders at once:** add folders to the sidebar from its folder menu or the command palette ("Add folder to sidebar…"), or drop several folders on the window. Each shows as its own collapsible folder, they're remembered across restarts, and you can drag files between them. With no folder open, the sidebar follows the open document's folder.
+- **Several folders at once:** add folders to the sidebar from its folder menu or the command palette ("Add folder to sidebar…"), or drop folders on the window. Each shows as its own collapsible folder, they're remembered across restarts, and you can drag files between them. With no folder open, the sidebar follows the open document's folder.
 - **Quick open (Ctrl+P):** fuzzy-find any document in the open folders; with several open, results show which folder each is in.
 - **Writing:** GitHub's formatting shortcuts (Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K, Ctrl+Shift+7/8/.), and pasted screenshots saved to `./assets`.
 - **Paste:** a URL pasted over selected text becomes a link, and rich text from a web page, Word or Google Docs arrives as markdown (headings, lists, links, tables). Ctrl+Shift+V pastes plain text.

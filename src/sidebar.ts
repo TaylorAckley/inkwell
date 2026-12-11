@@ -980,7 +980,7 @@ export function createSidebar(host: SidebarHost) {
     }
   }
 
-  /** Make `dir` the only open folder (Open folder, or a folder dropped on the window). */
+  /** Make `dir` the only open folder (Open folder, or a recent folder from the folder menu). */
   function openFolder(dir: string) {
     setFolders([dir]);
     setVisible(true);
