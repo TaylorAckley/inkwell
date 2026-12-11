@@ -1401,7 +1401,7 @@ function quickOpenItems(query: string, roots: string[], root: string | null, fil
     scored.push({ score, item });
   });
   const items = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
-  const create = createItem(query, root, doc.path ? [...paths, doc.path] : paths);
+  const create = createItem(query, roots, root, doc.path ? [...paths, doc.path] : paths);
   return create ? [...items, create] : items;
 }
 
@@ -1409,9 +1409,16 @@ function quickOpenItems(query: string, roots: string[], root: string | null, fil
  * "Create <query>" when no file in the folder is named exactly that: makes
  * the file relative to the root (and any folders in the query), adding .md.
  */
-function createItem(query: string, root: string | null, paths: string[]): PaletteItem | null {
-  const rel = query.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
-  const parts = rel.split("\\");
+function createItem(query: string, roots: string[], fallback: string | null, paths: string[]): PaletteItem | null {
+  let rel = query.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
+  let parts = rel.split("\\");
+  // With several folders open, "Work/plan" makes plan.md in the Work folder.
+  const named = parts.length > 1 && roots.length > 1 ? roots.find((r) => rootLabel(r, roots).toLowerCase() === parts[0].toLowerCase()) : undefined;
+  const root = named ?? fallback;
+  if (named) {
+    parts = parts.slice(1);
+    rel = parts.join("\\");
+  }
   if (!root || !rel || parts.some((p) => invalidName(p) || p === "." || p === "..")) return null;
   const wanted = [rel.toLowerCase(), `${rel}.md`.toLowerCase()];
   const exact = paths.some((p) => {
@@ -1421,7 +1428,7 @@ function createItem(query: string, root: string | null, paths: string[]): Palett
   if (exact) return null;
   return {
     label: `Create ${rel}`,
-    detail: `New file in ${fileName(root)}`,
+    detail: roots.length > 1 ? `New file in ${rootLabel(root, roots)} · start with a folder name to pick another` : `New file in ${fileName(root)}`,
     sticky: true,
     run: async () => {
       const name = await invoke<string>("document_name", { name: parts[parts.length - 1] });

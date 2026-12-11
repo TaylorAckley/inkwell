@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, ask } from "@tauri-apps/plugin-dialog";
-import { prefs, fileName, dirName, samePath, isInside, joinPath, invalidName, folderName } from "./prefs";
+import { prefs, fileName, dirName, samePath, isInside, joinPath, invalidName, folderName, rootLabel } from "./prefs";
 import { showMenu, showMenuAt, type MenuItem } from "./menu";
 import { openPalette, fuzzy } from "./palette";
 import { pathItems, reportError, toast } from "./actions";
@@ -278,7 +278,9 @@ export function createSidebar(host: SidebarHost) {
     row.setAttribute("aria-selected", "false");
     row.setAttribute("aria-expanded", String(open));
     const name = Object.assign(document.createElement("span"), { className: "sb-name", textContent: folderName(root) });
-    const where = Object.assign(document.createElement("span"), { className: "sb-meta", textContent: folderName(dirName(root)) });
+    // The parent folder's name, only to tell apart two open folders with the same name.
+    const label = rootLabel(root, roots());
+    const where = Object.assign(document.createElement("span"), { className: "sb-meta", textContent: label === folderName(root) ? "" : folderName(dirName(root)) });
     row.append(name, where);
     return row;
   }
@@ -491,8 +493,11 @@ export function createSidebar(host: SidebarHost) {
   function removeFolder(dir: string) {
     collapsed.delete(key(dir));
     prefs.set("collapsedFolders", [...collapsed]);
-    if (folders.some((f) => samePath(f, dir))) setFolders(folders.filter((f) => !samePath(f, dir)));
-    else if (samePath(dir, follow)) {
+    if (folders.some((f) => samePath(f, dir))) {
+      const before = folders;
+      setFolders(folders.filter((f) => !samePath(f, dir)));
+      toast(`Removed ${folderName(dir)} from the sidebar`, { label: "Undo", run: () => setFolders(before) });
+    } else if (samePath(dir, follow)) {
       follow = null;
       host.foldersChanged();
       void refresh();
