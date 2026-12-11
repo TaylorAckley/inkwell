@@ -85,6 +85,17 @@ export function createSidebar(host: SidebarHost) {
   let active: string | null = null;
   /** The tree row with keyboard focus (roving tabindex); follows the open file while the tree isn't focused. */
   let selected: string | null = null;
+  /**
+   * The root `selected` was shown under. With a folder open that's also a
+   * subfolder of another open folder, the same path has two rows (the root
+   * row, and an ordinary row in the outer folder); this tells them apart.
+   */
+  let selectedUnder: string | null = null;
+  /** Select `path` without a row in hand: it's taken to be under its innermost root. */
+  function selectPath(path: string | null) {
+    selected = path;
+    selectedUnder = rootOf(path);
+  }
   const savedExpanded = (root: string) => prefs.get<Record<string, string[]>>("expanded", {})[key(root)] ?? [];
   let expanded = new Set<string>(roots().flatMap(savedExpanded));
   let editing = false; // suppress refreshes while an inline input is open
@@ -227,11 +238,12 @@ export function createSidebar(host: SidebarHost) {
     }
   }
 
-  function entryRow(e: Entry, depth: number) {
+  function entryRow(e: Entry, depth: number, under: string) {
     const isOpen = e.dir && expanded.has(e.path);
     const row = makeRow(depth, e.dir, e.dir ? (isOpen ? "&#xE70D;" : "&#xE76C;") : "&#xE8A5;");
     row.title = e.path;
     row.dataset.path = e.path;
+    row.dataset.under = under;
     row.dataset.dir = String(e.dir);
     if (!e.dir && !e.doc) {
       row.dataset.other = "true";
@@ -255,10 +267,11 @@ export function createSidebar(host: SidebarHost) {
     return row;
   }
 
-  function rowsFor(dir: string, depth: number): HTMLElement[] {
+  /** The rows below `dir`, which is in the root `under`. */
+  function rowsFor(dir: string, depth: number, under: string): HTMLElement[] {
     return (listings.get(key(dir)) ?? []).flatMap((e) => [
-      entryRow(e, depth),
-      ...(e.dir && expanded.has(e.path) ? rowsFor(e.path, depth + 1) : []),
+      entryRow(e, depth, under),
+      ...(e.dir && expanded.has(e.path) ? rowsFor(e.path, depth + 1, under) : []),
     ]);
   }
 
@@ -271,6 +284,7 @@ export function createSidebar(host: SidebarHost) {
     row.classList.add("is-root");
     row.title = root;
     row.dataset.path = root;
+    row.dataset.under = root;
     row.dataset.dir = "true";
     row.dataset.root = "true";
     row.tabIndex = -1;
@@ -296,7 +310,7 @@ export function createSidebar(host: SidebarHost) {
 
   /** The rows under `root`, or a note when there are none. */
   function rootRows(root: string, depth: number): HTMLElement[] {
-    const rows = rowsFor(root, depth);
+    const rows = rowsFor(root, depth, root);
     if (rows.length) return rows;
     return [emptyRow(unlistable.has(key(root)) ? "Can't open this folder" : "No documents here", depth, root)];
   }
@@ -323,13 +337,21 @@ export function createSidebar(host: SidebarHost) {
     const rows = several ? rs.flatMap((r) => [rootRow(r), ...(rootOpen(r) ? rootRows(r, 1) : [])]) : rootRows(rs[0], 0);
     const hadFocus = tree.contains(document.activeElement);
     tree.replaceChildren(...rows);
-    select(rowOf(selected) ?? (hadFocus ? (visibleRows()[0] ?? null) : null), hadFocus);
+    select(rowOf(selected, selectedUnder) ?? (hadFocus ? (visibleRows()[0] ?? null) : null), hadFocus);
   }
 
   // ---- Keyboard ------------------------------------------------------------
 
   const visibleRows = () => [...tree.querySelectorAll<HTMLElement>(".sb-item[data-path]")].filter((r) => !r.hidden);
-  const rowOf = (path: string | null) => (path ? tree.querySelector<HTMLElement>(`.sb-item[data-path="${CSS.escape(path)}"]`) : null);
+  /**
+   * The row showing `path` under the root `under` (by default its innermost
+   * root, which for an open folder is its own root row), or else any row showing it.
+   */
+  function rowOf(path: string | null, under = rootOf(path)) {
+    if (!path) return null;
+    const rows = [...tree.querySelectorAll<HTMLElement>(`.sb-item[data-path="${CSS.escape(path)}"]`)];
+    return rows.find((r) => samePath(r.dataset.under ?? null, under)) ?? rows[0] ?? null;
+  }
 
   /** Select `row` (and focus it, if asked). The selected row, or else the first, is the tree's one Tab stop. */
   function select(row: HTMLElement | null, focus = true) {
@@ -342,6 +364,7 @@ export function createSidebar(host: SidebarHost) {
     if (stop) stop.tabIndex = 0;
     if (!row) return;
     selected = row.dataset.path!;
+    selectedUnder = row.dataset.under ?? null;
     row.setAttribute("aria-selected", "true");
     if (focus) {
       row.focus({ preventScroll: true });
@@ -763,6 +786,7 @@ export function createSidebar(host: SidebarHost) {
   /** After `from` became `to` (renamed or moved): follow it in expanded folders, recents, the selection and open tabs. */
   function moved(from: string, to: string) {
     if (selected) selected = rebase(selected, from, to);
+    if (selectedUnder) selectedUnder = rebase(selectedUnder, from, to);
     expanded = new Set([...expanded].map((p) => rebase(p, from, to)));
     saveExpanded();
     pinned = pinned.map((p) => rebase(p, from, to));
@@ -789,7 +813,7 @@ export function createSidebar(host: SidebarHost) {
     }
     invalidate(dirName(from), dir, from);
     moved(from, to);
-    selected = to;
+    selectPath(to);
     reveal(dir);
     void refresh();
   }
@@ -879,7 +903,7 @@ export function createSidebar(host: SidebarHost) {
   /** Copy a file next to itself ("name copy.md") and select the copy. */
   async function duplicate(path: string) {
     try {
-      selected = await invoke<string>("copy_file", { from: path });
+      selectPath(await invoke<string>("copy_file", { from: path }));
     } catch (err) {
       return reportError(err);
     }
@@ -958,7 +982,7 @@ export function createSidebar(host: SidebarHost) {
   /** Called whenever the open document changes. */
   function setActive(path: string | null) {
     active = path;
-    if (!tree.contains(document.activeElement)) selected = path;
+    if (!tree.contains(document.activeElement)) selectPath(path);
     if (path) {
       addRecent(path);
       const root = rootOf(path);

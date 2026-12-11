@@ -16,10 +16,12 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Lines longer than this are sent as a window around the match.
 const MAX_LINE: usize = 600;
 
-/// Every document under `root`, skipping the same folders as the sidebar,
-/// stopping at `limit` files. Symlinked folders aren't followed, so link
-/// cycles can't trap the walk.
-fn walk(root: &Path, limit: usize) -> Vec<PathBuf> {
+/// The documents under `root` not already in `seen`, skipping the same
+/// folders as the sidebar, stopping once `limit` new ones are found. Each is
+/// added to `seen` (lowercased, as Windows paths are case-insensitive), so a
+/// file already listed under another root doesn't count against `limit`.
+/// Symlinked folders aren't followed, so link cycles can't trap the walk.
+fn walk(root: &Path, limit: usize, seen: &mut HashSet<String>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -34,11 +36,18 @@ fn walk(root: &Path, limit: usize) -> Vec<PathBuf> {
             if kind.is_dir() {
                 stack.push(entry.path());
             } else if kind.is_file() && crate::is_document(&name) {
-                out.push(entry.path());
+                let path = entry.path();
+                if !seen.insert(path.to_string_lossy().to_lowercase()) {
+                    continue;
+                }
+                out.push(path);
                 if out.len() >= limit {
-                    return out;
+                    break;
                 }
             }
+        }
+        if out.len() >= limit {
+            break;
         }
     }
     out.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
@@ -46,28 +55,23 @@ fn walk(root: &Path, limit: usize) -> Vec<PathBuf> {
 }
 
 /// Every document under any of `roots` (the sidebar's folders), root by
-/// root, at most `MAX_FILES` in all. A file under two roots (one folder
-/// inside another) is listed once, under the first.
-fn walk_all(roots: &[PathBuf]) -> Vec<PathBuf> {
+/// root, at most `limit` in all. A file under two roots (one folder inside
+/// another) is listed once, under the first.
+fn walk_all(roots: &[PathBuf], limit: usize) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for root in roots {
-        for path in walk(root, MAX_FILES - out.len()) {
-            // Windows paths are case-insensitive.
-            if seen.insert(path.to_string_lossy().to_lowercase()) {
-                out.push(path);
-            }
-        }
-        if out.len() >= MAX_FILES {
+        if out.len() >= limit {
             break;
         }
+        out.extend(walk(root, limit - out.len(), &mut seen));
     }
     out
 }
 
 #[tauri::command]
 pub async fn list_markdown(roots: Vec<PathBuf>) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || walk_all(&roots).into_iter().map(|p| p.display().to_string()).collect())
+    tauri::async_runtime::spawn_blocking(move || walk_all(&roots, MAX_FILES).into_iter().map(|p| p.display().to_string()).collect())
         .await
         .unwrap_or_default()
 }
@@ -135,7 +139,7 @@ fn search(roots: &[PathBuf], query: &str, match_case: bool, generation: u64) -> 
     let mut hits = Vec::new();
     let mut files = 0;
     let mut skipped = 0;
-    for path in walk_all(roots) {
+    for path in walk_all(roots, MAX_FILES) {
         if (generation != 0 && SEARCH_GEN.load(Ordering::Relaxed) != generation) || hits.len() >= MAX_HITS {
             return SearchResult { hits, files, skipped, truncated: true };
         }
@@ -302,7 +306,7 @@ mod tests {
         // Roots stay in the order given; a root inside another adds no duplicates,
         // even when it's spelled in different case.
         let inner = PathBuf::from(one.join("inner").to_string_lossy().to_uppercase());
-        let files = walk_all(&[two.clone(), one.clone(), inner]);
+        let files = walk_all(&[two.clone(), one.clone(), inner], MAX_FILES);
         let names: Vec<_> = files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["c.md", "a.md", "b.md"]);
 
@@ -312,8 +316,22 @@ mod tests {
         assert!(r.hits[2].path.ends_with("c.md"));
 
         // A root that's gone is skipped, not an error.
-        assert_eq!(walk_all(&[base.join("missing"), two.clone()]).len(), 1);
-        assert!(walk_all(&[]).is_empty());
+        assert_eq!(walk_all(&[base.join("missing"), two.clone()], MAX_FILES).len(), 1);
+        assert!(walk_all(&[], MAX_FILES).is_empty());
+
+        assert_eq!(walk_all(&[one.clone(), two.clone()], 2).len(), 2);
+
+        // Files already listed under an earlier root don't use up the limit.
+        // The walk reaches three/z (the duplicate) before three/a, so if the
+        // duplicate counted, a limit of 2 would stop before d.md.
+        let three = base.join("three");
+        fs::create_dir_all(three.join("a")).unwrap();
+        fs::create_dir_all(three.join("z")).unwrap();
+        fs::write(three.join("a").join("d.md"), "").unwrap();
+        fs::write(three.join("z").join("c.md"), "").unwrap();
+        let files = walk_all(&[three.join("z"), three.clone()], 2);
+        let names: Vec<_> = files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["c.md", "d.md"]);
         fs::remove_dir_all(&base).unwrap();
     }
 }
