@@ -131,8 +131,8 @@ mod tests {
         assert_eq!(with_document_ext("notes"), "notes.md");
         assert_eq!(with_document_ext("v1.2"), "v1.2.md");
         assert_eq!(with_document_ext("Meeting 11.28"), "Meeting 11.28.md");
-        assert_eq!(with_document_ext("data.json"), "data.json.md");
-        for kept in ["a.md", "b.MARKDOWN", "c.mdown", "d.mkd", "e.txt", "f.log"] {
+        assert_eq!(with_document_ext("photo.png"), "photo.png.md");
+        for kept in ["a.md", "b.MARKDOWN", "c.mdown", "d.mkd", "e.txt", "f.log", "data.json", "app.ts", ".env"] {
             assert_eq!(with_document_ext(kept), kept);
         }
     }
