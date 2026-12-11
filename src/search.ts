@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { fileName, dirName, relativePath } from "./prefs";
 
 type Hit = { path: string; line: number; col: number; len: number; text: string; offset: number };
-type Result = { hits: Hit[]; files: number; truncated: boolean };
+type Result = { hits: Hit[]; files: number; skipped: number; truncated: boolean };
 
 export type SearchHost = {
   root(): string | null;
@@ -73,9 +73,12 @@ export function createSearch(host: SearchHost) {
     }
     results.replaceChildren(...rows);
     const n = result.hits.length;
-    if (n === 0) setStatus(`No results in ${result.files.toLocaleString()} files`);
-    else if (result.truncated) setStatus(`First ${n.toLocaleString()} results in ${files.toLocaleString()} files`);
-    else setStatus(`${n.toLocaleString()} ${n === 1 ? "result" : "results"} in ${files.toLocaleString()} ${files === 1 ? "file" : "files"}`);
+    const s = result.skipped;
+    // Reading an online-only OneDrive file would download it, so search leaves them out.
+    const skipped = s ? ` · ${s.toLocaleString()} online-only ${s === 1 ? "file" : "files"} skipped` : "";
+    if (n === 0) setStatus(`No results in ${result.files.toLocaleString()} files${skipped}`);
+    else if (result.truncated) setStatus(`First ${n.toLocaleString()} results in ${files.toLocaleString()} files${skipped}`);
+    else setStatus(`${n.toLocaleString()} ${n === 1 ? "result" : "results"} in ${files.toLocaleString()} ${files === 1 ? "file" : "files"}${skipped}`);
   }
 
   async function run() {

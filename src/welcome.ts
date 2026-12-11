@@ -9,7 +9,9 @@ A fast markdown editor and viewer. Edit on the left, preview on the right, and t
 | \`Ctrl+O\` | Open a file |
 | \`Ctrl+S\` / \`Ctrl+Shift+S\` | Save / Save as |
 | \`Ctrl+N\` | New document |
-| \`Ctrl+B\` | Toggle the sidebar |
+| \`Ctrl+Alt+N\` | New file in the sidebar folder |
+| \`Ctrl+P\` | Go to a file in the folder |
+| \`Ctrl+\\\` | Toggle the sidebar |
 | \`Ctrl+1\` \`Ctrl+2\` \`Ctrl+3\` | Edit · Split · Preview |
 | \`Ctrl+F\` | Find and replace |
 | \`Ctrl+Shift+L\` | Light / dark theme |

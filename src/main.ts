@@ -24,8 +24,8 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 
 import { editorTheme, markdownHighlight } from "./editor-theme";
-import { prefs, fileName, dirName, samePath, isInside, relativePath } from "./prefs";
-import { createSidebar } from "./sidebar";
+import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath } from "./prefs";
+import { createSidebar, dailyFolder, newFileText } from "./sidebar";
 import { createTabStrip } from "./tabs";
 import { openSettings } from "./ai";
 import { createAiEdit } from "./aiedit";
@@ -90,6 +90,8 @@ type Doc = {
   key: string;
   /** Unsaved text from the last run, put into the editor when the document is first shown. */
   backup: string | null;
+  /** Where the file was until it was deleted; its text stays open as an unsaved document. */
+  gone: string | null;
 };
 
 let docs: Doc[] = [];
@@ -117,6 +119,7 @@ function makeDoc(path: string | null, preview = false): Doc {
     scroll: null,
     key: crypto.randomUUID(),
     backup: null,
+    gone: null,
   };
 }
 
@@ -174,11 +177,14 @@ function kindLabel(d: Doc): string {
   }
 }
 
+/** A document's file name, including the one it had before its file was deleted. */
+const docName = (d: Doc) => fileName(d.path ?? d.gone);
+
 function updateTitle() {
-  const name = fileName(doc.path);
-  $("doc-title").textContent = name;
+  const name = docName(doc);
+  $("doc-title").textContent = doc.gone ? `${name} (deleted)` : name;
   $("dirty-dot").classList.toggle("on", doc.dirty);
-  $("st-path").textContent = doc.path ?? "Not saved";
+  $("st-path").textContent = doc.path ?? (doc.gone ? `Deleted: ${doc.gone}` : "Not saved");
   $("st-eol").textContent = [kindLabel(doc), doc.crlf ? "CRLF" : "LF", doc.readOnly ? "Read-only (not UTF-8)" : ""]
     .filter(Boolean)
     .join("  ·  ");
@@ -384,13 +390,13 @@ function documentsChanged() {
 // which can be large, goes to a file through the Rust side, keyed by `Doc.key`.
 
 /** A saved document is its path; one with unsaved edits also names its kept text. */
-type SessionTab = string | { path: string | null; key: string };
+type SessionTab = string | { path: string | null; key: string; gone?: string };
 /** `active` is a tab index (older versions saved the active path). */
 type Session = { tabs: SessionTab[]; active: number | string | null };
 
 function saveSession() {
   const kept = docs.filter((d) => d.path || d.dirty);
-  const tabs: SessionTab[] = kept.map((d) => (d.dirty ? { path: d.path, key: d.key } : d.path!));
+  const tabs: SessionTab[] = kept.map((d) => (d.dirty ? { path: d.path, key: d.key, ...(d.gone ? { gone: d.gone } : {}) } : d.path!));
   const active = kept.indexOf(doc);
   prefs.set("session", { tabs, active: active >= 0 ? active : null } satisfies Session);
   queueKeepUnsaved();
@@ -915,7 +921,7 @@ async function openPath(path: string, opts: { quiet?: boolean; at?: At; preview?
 async function confirmClose(d: Doc): Promise<boolean> {
   if (!d.dirty) return true;
   if (d !== doc) await activate(d); // show what's being asked about
-  const choice = await message(`Save changes to ${fileName(d.path)}?`, {
+  const choice = await message(`Save changes to ${docName(d)}?`, {
     title: "Inkwell",
     kind: "warning",
     buttons: { yes: "Save", no: "Don't save", cancel: "Cancel" },
@@ -948,8 +954,8 @@ async function reopenClosed() {
 }
 
 async function openDialog() {
-  const path = await open({
-    multiple: false,
+  const paths = await open({
+    multiple: true,
     directory: false,
     defaultPath: doc.path ? dirName(doc.path) : undefined,
     filters: [
@@ -961,7 +967,7 @@ async function openDialog() {
       { name: "All files", extensions: ["*"] },
     ],
   });
-  if (typeof path === "string") await openPath(path);
+  for (const path of paths ?? []) await openPath(path);
 }
 
 /** Save a document (asking where, if it's new or `saveAs`). False if cancelled or failed. */
@@ -979,7 +985,7 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
     const markdownFilter = { name: "Markdown", extensions: ["md", "markdown"] };
     const textFilter = { name: "Plain text", extensions: ["txt", "log"] };
     path = await save({
-      defaultPath: d.path ?? "Untitled.md",
+      defaultPath: d.path ?? d.gone ?? (await suggestedPath(d)),
       filters:
         d.kind === "code" || d.kind === "data"
           ? [{ name: "All files", extensions: ["*"] }, markdownFilter, textFilter]
@@ -998,6 +1004,7 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
   }
   const pathChanged = path !== d.path;
   d.path = path;
+  d.gone = null;
   if (kindOf(path) !== d.kind) {
     d.kind = kindOf(path);
     reconfigure(d);
@@ -1021,6 +1028,18 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
   return true;
 }
 
+/**
+ * Where Save As starts for a new document: the sidebar folder (or the
+ * folder of the last file used), named after the document's first `# Heading`.
+ */
+async function suggestedPath(d: Doc) {
+  const text = stateOf(d)?.doc.sliceString(0, 20_000) ?? "";
+  const name = await invoke<string>("suggest_file_name", { text }).catch(() => "Untitled.md");
+  const last = mru.find((x) => x.path)?.path;
+  const dir = sidebar.root() ?? (last ? dirName(last) : null);
+  return dir ? joinPath(dir, name) : name;
+}
+
 const saveDocument = (saveAs = false) => saveDoc(doc, saveAs);
 
 async function newDocument() {
@@ -1039,8 +1058,14 @@ const sidebar = createSidebar({
       if (!d.path || !isInside(d.path, from)) continue;
       d.path = to + d.path.slice(from.length);
       changed = true;
+      // notes.md → notes.txt makes it plain text (and back), like Save As.
+      if (kindOf(d.path) !== d.kind) {
+        d.kind = kindOf(d.path);
+        reconfigure(d);
+      }
     }
     if (!changed) return;
+    applyLayout();
     updateTitle();
     scheduleRender(); // relative image paths
     documentsChanged();
@@ -1048,22 +1073,70 @@ const sidebar = createSidebar({
   deleted: (path) => {
     let changed = false;
     for (const d of [...docs]) {
-      if (!d.path || !isInside(d.path, path)) continue;
-      if (!d.state && d.backup === null) {
-        removeDoc(d); // never shown, so there's nothing to keep
-        continue;
-      }
-      // Keep the text, but as an unsaved document: Ctrl+S asks where to put it.
-      d.path = null;
-      d.savedText = ORPHANED;
-      d.dirty = true;
-      d.preview = false;
-      changed = true;
+      if (d.path && isInside(d.path, path)) changed = orphan(d) || changed;
     }
     if (!changed) return;
     updateTitle();
     documentsChanged();
   },
+  restored: (path) => {
+    for (const d of docs) if (d.gone && isInside(d.gone, path)) void reattach(d);
+  },
+});
+
+/** A deleted file came back (Undo delete): its tab stands for the file again, keeping any edits made meanwhile. */
+async function reattach(d: Doc) {
+  const path = d.gone!;
+  let file: FileText;
+  try {
+    file = await readFile(path);
+  } catch {
+    return; // still not there; the tab stays an unsaved document
+  }
+  if (!docs.includes(d) || d.path || d.gone !== path) return;
+  // Reopened in another tab meanwhile: two tabs editing one file could overwrite each other, so this one stays unsaved.
+  if (docs.some((x) => x !== d && samePath(x.path, path))) return;
+  d.path = path;
+  d.gone = null;
+  d.crlf = file.text.includes("\r\n");
+  d.savedText = d.crlf ? file.text.replace(/\r\n/g, "\n") : file.text;
+  if (d.readOnly !== !file.exact) {
+    d.readOnly = !file.exact;
+    reconfigure(d);
+  }
+  d.dirty = (stateOf(d)?.doc.toString() ?? d.backup) !== d.savedText;
+  if (d === doc) {
+    updateTitle();
+    sidebar.setActive(path);
+  }
+  documentsChanged();
+}
+
+/**
+ * A document's file was deleted. Keep the text, but as an unsaved document
+ * (Ctrl+S asks where to put it, starting from where it was). False when the
+ * tab was simply closed because it had never been shown.
+ */
+function orphan(d: Doc): boolean {
+  if (!d.state && d.backup === null) {
+    removeDoc(d); // never shown, so there's nothing to keep
+    return false;
+  }
+  d.gone = d.path;
+  d.path = null;
+  d.savedText = ORPHANED;
+  d.dirty = true;
+  d.preview = false;
+  return true;
+}
+
+// Deleted or moved by another program: same as deleting it from the sidebar.
+void listen<string>("file-missing", (e) => {
+  const d = docs.find((x) => samePath(x.path, e.payload));
+  if (!d || !orphan(d)) return;
+  toast(`${docName(d)} was deleted or moved outside Inkwell`);
+  if (d === doc) updateTitle();
+  documentsChanged();
 });
 
 // ---------------------------------------------------------------------------
@@ -1112,7 +1185,10 @@ const tabStrip = createTabStrip($("tabbar"), {
         },
       });
     }
-    if (d.path) items.push("-", ...pathItems(d.path, { dir: false, root: sidebar.root(), doc: doc.path }));
+    if (d.path) {
+      const path = d.path;
+      items.push("-", { label: "Rename…", action: () => renameFile(path) }, ...pathItems(path, { dir: false, root: sidebar.root(), doc: doc.path }));
+    }
     showMenu(items, e.clientX, e.clientY);
   },
 });
@@ -1120,15 +1196,19 @@ const tabStrip = createTabStrip($("tabbar"), {
 function renderTabs() {
   const counts = new Map<string, number>();
   for (const d of docs) {
-    const name = fileName(d.path).toLowerCase();
+    const name = docName(d).toLowerCase();
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  const hint = (d: Doc) => {
+    if (d.gone) return "deleted";
+    return d.path && counts.get(fileName(d.path).toLowerCase())! > 1 ? fileName(dirName(d.path)) : "";
+  };
   tabStrip.render(
     docs.map((d) => ({
       id: d.id,
-      name: fileName(d.path),
-      hint: d.path && counts.get(fileName(d.path).toLowerCase())! > 1 ? fileName(dirName(d.path)) : "",
-      title: d.path ?? "Not saved",
+      name: docName(d),
+      hint: hint(d),
+      title: d.path ?? (d.gone ? `Deleted: ${d.gone}` : "Not saved"),
       dirty: d.dirty,
       preview: d.preview,
       active: d === doc,
@@ -1273,6 +1353,7 @@ const design = createDesign({
 let fileCache: { root: string; files: string[] } | null = null;
 
 function quickOpenItems(query: string, root: string | null, files: string[]): PaletteItem[] {
+  if (query.startsWith(">")) return commandItems(query.slice(1));
   const recent = sidebar.recent();
   const seen = new Set<string>(doc.path ? [doc.path.toLowerCase()] : []);
   const paths = [...recent, ...files].filter((p) => !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
@@ -1299,15 +1380,57 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
     }
     scored.push({ score, item });
   });
+  const items = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+  const create = createItem(query, root, doc.path ? [...paths, doc.path] : paths);
+  return create ? [...items, create] : items;
+}
+
+/**
+ * "Create <query>" when no file in the folder is named exactly that: makes
+ * the file relative to the root (and any folders in the query), adding .md.
+ */
+function createItem(query: string, root: string | null, paths: string[]): PaletteItem | null {
+  const rel = query.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
+  const parts = rel.split("\\");
+  if (!root || !rel || parts.some((p) => invalidName(p) || p === "." || p === "..")) return null;
+  const wanted = [rel.toLowerCase(), `${rel}.md`.toLowerCase()];
+  const exact = paths.some((p) => {
+    const relPath = isInside(p, root) ? relativePath(root, p).replace(/\//g, "\\").toLowerCase() : "";
+    return wanted.includes(relPath) || wanted.includes(fileName(p).toLowerCase());
+  });
+  if (exact) return null;
+  return {
+    label: `Create ${rel}`,
+    detail: `New file in ${fileName(root)}`,
+    sticky: true,
+    run: async () => {
+      const name = await invoke<string>("document_name", { name: parts[parts.length - 1] });
+      await createAndOpen(joinPath(root, [...parts.slice(0, -1), name].join("\\")));
+    },
+  };
+}
+
+/** Ctrl+P starting with ">" (Ctrl+Shift+P): the ⋯ menu's commands, fuzzy-matched by name. */
+function commandItems(query: string): PaletteItem[] {
+  const scored: { score: number; item: PaletteItem }[] = [];
+  moreMenu().forEach((entry, i) => {
+    if (entry === "-" || entry.disabled) return;
+    const match = fuzzy(query, entry.label);
+    if (!match) return;
+    const item: PaletteItem = { label: entry.label, detail: entry.shortcut, labelMarks: match.indices, run: entry.action };
+    scored.push({ score: query.trim() ? match.score : -i, item });
+  });
   return scored.sort((a, b) => b.score - a.score).map((s) => s.item);
 }
 
-async function quickOpen() {
+/** Go to a file (Ctrl+P), or run a command when the query starts with ">" (Ctrl+Shift+P). */
+async function quickOpen(initial = "") {
   const root = sidebar.root() ?? (doc.path ? dirName(doc.path) : null);
   let files = root && fileCache && samePath(fileCache.root, root) ? fileCache.files : [];
   const palette = openPalette({
-    placeholder: root ? `Go to file in ${fileName(root)}` : "Go to a recent file",
-    empty: "No matching files",
+    placeholder: `${root ? `Go to file in ${fileName(root)}` : "Go to a recent file"}, or type > for commands`,
+    empty: "Nothing matches",
+    initial,
     items: (q) => quickOpenItems(q, root, files),
   });
   if (!root) return;
@@ -1450,6 +1573,24 @@ function documentItems(): MenuItem[] {
   return doc.path ? pathItems(doc.path, { dir: false, root: sidebar.root(), doc: null }) : [];
 }
 
+/** Rename an open file: inline in the tree when its row is showing, otherwise in a one-line prompt. */
+function renameFile(path: string) {
+  if (sidebar.renameInTree(path)) return;
+  const old = fileName(path);
+  openPalette({
+    placeholder: `New name for ${old}`,
+    empty: "Type a new name",
+    initial: old,
+    selectStem: true,
+    items: (q) => {
+      const name = q.trim();
+      if (!name || name === old) return [];
+      if (invalidName(name)) return [{ label: `Names can't contain \\ / : * ? " < > | or end with a dot or space`, run: () => renameFile(path) }];
+      return [{ label: `Rename to ${name}`, detail: dirName(path), run: () => sidebar.renameTo(path, name, false) }];
+    },
+  });
+}
+
 function previewMenu(e: MouseEvent) {
   const target = e.target as HTMLElement;
   const sel = selectionIn(preview);
@@ -1495,8 +1636,11 @@ preview.parentElement!.addEventListener("contextmenu", (e) => {
 
 $("doc-title").addEventListener("contextmenu", (e) => {
   e.preventDefault();
+  const path = doc.path;
   showMenu(
-    doc.path ? documentItems() : [{ label: "Save as…", shortcut: "Ctrl+Shift+S", action: () => saveDocument(true) }],
+    path
+      ? [{ label: "Rename…", action: () => renameFile(path) }, "-", ...documentItems()]
+      : [{ label: "Save as…", shortcut: "Ctrl+Shift+S", action: () => saveDocument(true) }],
     e.clientX,
     e.clientY,
   );
@@ -1506,10 +1650,12 @@ function moreMenu(): MenuItem[] {
   return [
     { label: "New document", shortcut: "Ctrl+N", action: newDocument },
     { label: "New file in folder", shortcut: "Ctrl+Alt+N", action: newFileInFolder },
+    { label: "New daily note", action: dailyNote },
     { label: "Open file…", shortcut: "Ctrl+O", action: openDialog },
     { label: "Open folder…", action: () => $("btn-open-folder").click() },
     "-",
-    { label: "Go to file…", shortcut: "Ctrl+P", action: quickOpen },
+    { label: "Go to file…", shortcut: "Ctrl+P", action: () => quickOpen() },
+    { label: "Run a command…", shortcut: "Ctrl+Shift+P", action: () => quickOpen(">") },
     { label: "Search in folder", shortcut: "Ctrl+Shift+F", action: searchFolder },
     { label: "Outline", shortcut: "Ctrl+Shift+O", action: showOutline },
     "-",
@@ -1543,6 +1689,27 @@ function moreMenu(): MenuItem[] {
 
 function newFileInFolder() {
   if (!sidebar.newFileHere()) void newDocument();
+}
+
+/** Create a document (and any folders it needs) unless it exists, then open it in a kept tab. */
+async function createAndOpen(path: string) {
+  try {
+    await invoke<boolean>("ensure_file", { path, contents: newFileText(path) });
+  } catch (err) {
+    return reportError(err);
+  }
+  void sidebar.refresh();
+  await openPath(path);
+}
+
+/** Open today's note (YYYY-MM-DD.md in the daily notes folder), creating it the first time. */
+function dailyNote() {
+  const root = sidebar.root() ?? (doc.path ? dirName(doc.path) : null);
+  if (!root) return toast("Open a folder for daily notes first");
+  const now = new Date();
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const sub = dailyFolder();
+  return createAndOpen(joinPath(sub ? joinPath(root, sub) : root, `${date}.md`));
 }
 
 $("btn-more").addEventListener("click", (e) => showMenuAt(moreMenu(), e.currentTarget as HTMLElement));
@@ -1588,9 +1755,23 @@ preview.addEventListener("click", (e) => {
     void openUrl(href);
   } else if (doc.path && /\.(md|markdown|mdown|mkd|txt|log)(#.*)?$/i.test(href)) {
     const rel = decodeURI(href.replace(/#.*$/, "")).replace(/\//g, "\\");
-    void openPath(/^[a-z]:\\/i.test(rel) ? rel : `${dirName(doc.path)}\\${rel.replace(/^\.\\/, "")}`, { preview: true });
+    void openLinked(/^[a-z]:\\/i.test(rel) ? rel : `${dirName(doc.path)}\\${rel.replace(/^\.\\/, "")}`);
   }
 });
+
+/** Follow a link to a document. A link to a markdown file that doesn't exist yet offers to create it. */
+async function openLinked(path: string) {
+  if (/\.(md|markdown|mdown|mkd)$/i.test(path) && (await invoke<string | null>("path_kind", { path })) === null) {
+    const create = await ask(`${fileName(path)} doesn't exist yet. Create it?\n\n${path}`, {
+      title: "Inkwell",
+      okLabel: "Create",
+      cancelLabel: "Cancel",
+    });
+    if (create) await createAndOpen(path);
+    return;
+  }
+  await openPath(path, { preview: true });
+}
 
 // ---------------------------------------------------------------------------
 // Keyboard shortcuts
@@ -1627,7 +1808,7 @@ window.addEventListener(
     else if (k === "j") handle(() => aiEdit.open());
     else if (k === "o" && e.shiftKey) handle(showOutline);
     else if (k === "f" && e.shiftKey) handle(searchFolder);
-    else if (k === "p" && !e.shiftKey) handle(quickOpen);
+    else if (k === "p") handle(() => quickOpen(e.shiftKey ? ">" : ""));
     else if (k === "o") handle(openDialog);
     else if (k === "s") handle(() => saveDocument(e.shiftKey));
     else if (k === "n") handle(newDocument);
@@ -1674,9 +1855,9 @@ async function readyToQuit(): Promise<boolean> {
   }
   const dirty = docs.filter((d) => d.dirty);
   if (dirty.length === 0) return true;
-  const names = dirty.map((d) => `• ${fileName(d.path)}`).join("\n");
+  const names = dirty.map((d) => `• ${docName(d)}`).join("\n");
   const choice = await message(
-    dirty.length === 1 ? `Save changes to ${fileName(dirty[0].path)}?` : `Save changes to ${dirty.length} files?\n\n${names}`,
+    dirty.length === 1 ? `Save changes to ${docName(dirty[0])}?` : `Save changes to ${dirty.length} files?\n\n${names}`,
     { title: "Inkwell", kind: "warning", buttons: { yes: dirty.length === 1 ? "Save" : "Save all", no: "Don't save", cancel: "Cancel" } },
   );
   if (choice === "Don't save" || choice === "No") return true;
@@ -1699,8 +1880,18 @@ void getCurrentWebview().onDragDropEvent((e) => {
   if (e.payload.type !== "drop" || e.payload.paths.length === 0) return;
   const images = e.payload.paths.filter((p) => IMAGE_FILE.test(p));
   if (images.length === e.payload.paths.length) linkImages(images);
-  else for (const p of e.payload.paths.filter((p) => !IMAGE_FILE.test(p))) void openPath(p);
+  else void openDropped(e.payload.paths.filter((p) => !IMAGE_FILE.test(p)));
 });
+
+/** Dropped files open in tabs; a dropped folder becomes the sidebar's folder. */
+async function openDropped(paths: string[]) {
+  for (const p of paths) {
+    if ((await invoke<string | null>("path_kind", { path: p })) === "dir") {
+      sidebar.openFolder(p);
+      showPanel("files");
+    } else await openPath(p);
+  }
+}
 
 // A second launch (double-clicking another file) forwards its file here.
 void listen<string>("open-file", (e) => void openPath(e.payload));
@@ -1734,6 +1925,12 @@ const restored = (session?.tabs ?? []).map((t): Doc | null => {
   d.key = t.key;
   d.backup = text;
   d.dirty = true;
+  if (t.gone) {
+    // Deleted before the restart: keep its kind, and keep it unsaved even if its text is empty.
+    d.gone = t.gone;
+    d.kind = kindOf(t.gone);
+    d.savedText = ORPHANED;
+  }
   return d;
 });
 const active = session?.active;
