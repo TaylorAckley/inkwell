@@ -8,7 +8,8 @@ A fast markdown editor and viewer for Windows, built with Rust and Tauri 2.
 - **Math and diagrams:** `$inline$`, `$$display$$` and ```` ```math ```` blocks render with KaTeX, and ```` ```mermaid ```` blocks render with Mermaid. Both load only when a document uses them.
 - **Tabs:** IDE-style tabs with temporary preview tabs, Ctrl+Tab switching, drag to reorder and session restore. Background tabs load only when first shown.
 - **Sidebar (Ctrl+\\):** files (recent plus a folder tree), an outline of the document (Ctrl+Shift+O), folder search (Ctrl+Shift+F) and the Ask panel.
-- **Quick open (Ctrl+P):** fuzzy-find any document in the folder.
+- **Several folders at once:** add folders to the sidebar from its folder menu or the command palette ("Add folder to sidebar…"), or drop folders on the window. Each shows as its own collapsible folder, they're remembered across restarts, and you can drag files between them. With no folder open, the sidebar follows the open document's folder.
+- **Quick open (Ctrl+P):** fuzzy-find any document in the open folders; with several open, results show which folder each is in.
 - **Writing:** GitHub's formatting shortcuts (Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K, Ctrl+Shift+7/8/.), and pasted screenshots saved to `./assets`.
 - **Paste:** a URL pasted over selected text becomes a link, and rich text from a web page, Word or Google Docs arrives as markdown (headings, lists, links, tables). Ctrl+Shift+V pastes plain text.
 - **Tables:** Tab and Shift+Tab move between cells and line the columns up; Tab in the last cell adds a row.
@@ -84,7 +85,7 @@ The workflow reads the signing key from the `TAURI_SIGNING_PRIVATE_KEY` reposito
 | --- | --- |
 | `src-tauri/src/main.rs` | Tauri commands: render, read, write (atomic), folder listing, file watcher, CLI args |
 | `src-tauri/src/markdown.rs` | comrak options and the ammonia sanitizer |
-| `src-tauri/src/workspace.rs` | Quick-open file list, folder search, pasted-image saving |
+| `src-tauri/src/workspace.rs` | Quick-open file list and search across the sidebar's folders, pasted-image saving |
 | `src-tauri/src/shell.rs` | Create, rename, delete, reveal, terminal and editor launching |
 | `src-tauri/src/pdf.rs` | WebView2 PrintToPdf, and printing generated pages in a locked-down hidden window |
 | `src-tauri/src/ai.rs` | Claude API client: key storage, streaming, cancellation |

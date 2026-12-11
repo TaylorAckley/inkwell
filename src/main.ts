@@ -24,7 +24,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 
 import { editorTheme, markdownHighlight } from "./editor-theme";
-import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath } from "./prefs";
+import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath, rootLabel } from "./prefs";
 import { createSidebar, dailyFolder, newFileText } from "./sidebar";
 import { createTabStrip } from "./tabs";
 import { openSettings } from "./ai";
@@ -1057,6 +1057,8 @@ async function newDocument() {
 const sidebar = createSidebar({
   open: (path, keep) => void openPath(path, { preview: !keep }),
   currentPath: () => doc.path,
+  // Called on user actions only, after `search` below exists.
+  foldersChanged: () => search.refresh(),
   renamed: (from, to) => {
     let changed = false;
     for (const d of docs) {
@@ -1194,7 +1196,7 @@ const tabStrip = createTabStrip($("tabbar"), {
     }
     if (d.path) {
       const path = d.path;
-      items.push("-", { label: "Rename…", action: () => renameFile(path) }, ...pathItems(path, { dir: false, root: sidebar.root(), doc: doc.path }));
+      items.push("-", { label: "Rename…", action: () => renameFile(path) }, ...pathItems(path, { dir: false, root: sidebar.rootOf(path), doc: doc.path }));
     }
     showMenu(items, e.clientX, e.clientY);
   },
@@ -1264,7 +1266,7 @@ const outline = createOutline($("outline"), {
 });
 
 const search = createSearch({
-  root: () => sidebar.root(),
+  roots: () => sidebar.roots(),
   openAt: (path, line, col, len) => void openPath(path, { at: { line, col, len }, preview: true }),
 });
 
@@ -1357,9 +1359,20 @@ const design = createDesign({
 // ---------------------------------------------------------------------------
 // Quick open (Ctrl+P): fuzzy-find any document in the folder
 
-let fileCache: { root: string; files: string[] } | null = null;
+let fileCache: { roots: string; files: string[] } | null = null;
 
-function quickOpenItems(query: string, root: string | null, files: string[]): PaletteItem[] {
+/**
+ * `path` relative to the folder it's in, for showing and matching. With
+ * several folders open it starts with that folder's name ("notes/ideas/a.md").
+ */
+function folderRelative(path: string, roots: string[]) {
+  const root = roots.filter((r) => isInside(path, r)).sort((a, b) => b.length - a.length)[0];
+  if (!root) return path;
+  const rel = relativePath(root, path);
+  return roots.length > 1 ? `${rootLabel(root, roots)}/${rel}` : rel;
+}
+
+function quickOpenItems(query: string, roots: string[], root: string | null, files: string[]): PaletteItem[] {
   if (query.startsWith(">")) return commandItems(query.slice(1));
   const recent = sidebar.recent();
   const seen = new Set<string>(doc.path ? [doc.path.toLowerCase()] : []);
@@ -1367,7 +1380,7 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
   const scored: { score: number; item: PaletteItem }[] = [];
   paths.forEach((path, i) => {
     const name = fileName(path);
-    const rel = root && isInside(path, root) ? relativePath(root, path) : path;
+    const rel = folderRelative(path, roots);
     const dir = rel.slice(0, Math.max(0, rel.length - name.length - 1));
     const item: PaletteItem = { label: name, detail: dir, run: () => openPath(path, { preview: true }) };
     let score = -i; // no query: recent files first, then alphabetical
@@ -1388,7 +1401,7 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
     scored.push({ score, item });
   });
   const items = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
-  const create = createItem(query, root, doc.path ? [...paths, doc.path] : paths);
+  const create = createItem(query, roots, root, doc.path ? [...paths, doc.path] : paths);
   return create ? [...items, create] : items;
 }
 
@@ -1396,9 +1409,16 @@ function quickOpenItems(query: string, root: string | null, files: string[]): Pa
  * "Create <query>" when no file in the folder is named exactly that: makes
  * the file relative to the root (and any folders in the query), adding .md.
  */
-function createItem(query: string, root: string | null, paths: string[]): PaletteItem | null {
-  const rel = query.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
-  const parts = rel.split("\\");
+function createItem(query: string, roots: string[], fallback: string | null, paths: string[]): PaletteItem | null {
+  let rel = query.trim().replace(/\//g, "\\").replace(/^\\+|\\+$/g, "");
+  let parts = rel.split("\\");
+  // With several folders open, "Work/plan" makes plan.md in the Work folder.
+  const named = parts.length > 1 && roots.length > 1 ? roots.find((r) => rootLabel(r, roots).toLowerCase() === parts[0].toLowerCase()) : undefined;
+  const root = named ?? fallback;
+  if (named) {
+    parts = parts.slice(1);
+    rel = parts.join("\\");
+  }
   if (!root || !rel || parts.some((p) => invalidName(p) || p === "." || p === "..")) return null;
   const wanted = [rel.toLowerCase(), `${rel}.md`.toLowerCase()];
   const exact = paths.some((p) => {
@@ -1408,7 +1428,7 @@ function createItem(query: string, root: string | null, paths: string[]): Palett
   if (exact) return null;
   return {
     label: `Create ${rel}`,
-    detail: `New file in ${fileName(root)}`,
+    detail: roots.length > 1 ? `New file in ${rootLabel(root, roots)} · start with a folder name to pick another` : `New file in ${fileName(root)}`,
     sticky: true,
     run: async () => {
       const name = await invoke<string>("document_name", { name: parts[parts.length - 1] });
@@ -1432,17 +1452,20 @@ function commandItems(query: string): PaletteItem[] {
 
 /** Go to a file (Ctrl+P), or run a command when the query starts with ">" (Ctrl+Shift+P). */
 async function quickOpen(initial = "") {
-  const root = sidebar.root() ?? (doc.path ? dirName(doc.path) : null);
-  let files = root && fileCache && samePath(fileCache.root, root) ? fileCache.files : [];
+  const roots = sidebar.roots().length ? sidebar.roots() : doc.path ? [dirName(doc.path)] : [];
+  const root = sidebar.root() ?? roots[0] ?? null;
+  const cacheKey = roots.join("\n").toLowerCase();
+  let files = roots.length && fileCache?.roots === cacheKey ? fileCache.files : [];
+  const where = roots.length > 1 ? `${roots.length} folders` : root ? fileName(root) : "";
   const palette = openPalette({
-    placeholder: `${root ? `Go to file in ${fileName(root)}` : "Go to a recent file"}, or type > for commands`,
+    placeholder: `${where ? `Go to file in ${where}` : "Go to a recent file"}, or type > for commands`,
     empty: "Nothing matches",
     initial,
-    items: (q) => quickOpenItems(q, root, files),
+    items: (q) => quickOpenItems(q, roots, root, files),
   });
-  if (!root) return;
-  const fresh = await invoke<string[]>("list_markdown", { root });
-  fileCache = { root, files: fresh };
+  if (!roots.length) return;
+  const fresh = await invoke<string[]>("list_markdown", { roots });
+  fileCache = { roots: cacheKey, files: fresh };
   if (fresh.join("\n") !== files.join("\n")) {
     files = fresh;
     palette.update();
@@ -1577,7 +1600,7 @@ async function copyDocumentHtml() {
 // Menus
 
 function documentItems(): MenuItem[] {
-  return doc.path ? pathItems(doc.path, { dir: false, root: sidebar.root(), doc: null }) : [];
+  return doc.path ? pathItems(doc.path, { dir: false, root: sidebar.rootOf(doc.path), doc: null }) : [];
 }
 
 /** Rename an open file: inline in the tree when its row is showing, otherwise in a one-line prompt. */
@@ -1660,10 +1683,12 @@ function moreMenu(): MenuItem[] {
     { label: "New daily note", action: dailyNote },
     { label: "Open file…", shortcut: "Ctrl+O", action: openDialog },
     { label: "Open folder…", action: () => $("btn-open-folder").click() },
+    { label: "Add folder to sidebar…", action: () => sidebar.chooseFolderToAdd() },
+    { label: "Remove folder from sidebar…", disabled: sidebar.roots().length === 0, action: () => sidebar.chooseFolderToRemove() },
     "-",
     { label: "Go to file…", shortcut: "Ctrl+P", action: () => quickOpen() },
     { label: "Run a command…", shortcut: "Ctrl+Shift+P", action: () => quickOpen(">") },
-    { label: "Search in folder", shortcut: "Ctrl+Shift+F", action: searchFolder },
+    { label: sidebar.roots().length > 1 ? "Search in folders" : "Search in folder", shortcut: "Ctrl+Shift+F", action: searchFolder },
     { label: "Outline", shortcut: "Ctrl+Shift+O", action: showOutline },
     "-",
     { label: "Edit selection with Claude", shortcut: "Ctrl+J", action: () => aiEdit.open() },
@@ -1890,14 +1915,16 @@ void getCurrentWebview().onDragDropEvent((e) => {
   else void openDropped(e.payload.paths.filter((p) => !IMAGE_FILE.test(p)));
 });
 
-/** Dropped files open in tabs; a dropped folder becomes the sidebar's folder. */
+/** Dropped files open in tabs; dropped folders are added to the sidebar beside the ones already there. */
 async function openDropped(paths: string[]) {
+  const dirs: string[] = [];
   for (const p of paths) {
-    if ((await invoke<string | null>("path_kind", { path: p })) === "dir") {
-      sidebar.openFolder(p);
-      showPanel("files");
-    } else await openPath(p);
+    if ((await invoke<string | null>("path_kind", { path: p })) === "dir") dirs.push(p);
+    else await openPath(p);
   }
+  if (dirs.length === 0) return;
+  sidebar.addFolders(dirs);
+  showPanel("files");
 }
 
 // A second launch (double-clicking another file) forwards its file here.
