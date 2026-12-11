@@ -130,14 +130,19 @@ function fields(text: string, delim: string): [number, number][] {
 function columnHighlight(delim: string) {
   const build = (view: EditorView): DecorationSet => {
     const b = new RangeSetBuilder<Decoration>();
+    // A long line can span several visible ranges; decorate it once, or the
+    // builder gets positions out of order and throws.
+    let done = 0;
     for (const { from, to } of view.visibleRanges) {
       for (let pos = from; pos <= to; ) {
         const line = view.state.doc.lineAt(pos);
+        pos = line.to + 1;
+        if (line.number <= done) continue;
+        done = line.number;
         if (line.number === 1) b.add(line.from, line.from, headerLine);
         fields(line.text, delim).forEach(([s, e], i) => {
           if (e > s) b.add(line.from + s, line.from + e, columnMarks[i % COLUMN_COLORS]);
         });
-        pos = line.to + 1;
       }
     }
     return b.finish();

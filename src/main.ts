@@ -150,6 +150,9 @@ function applyBackup(d: Doc) {
 
 const isPlain = (d: Doc) => d.kind !== "markdown";
 
+/** Code and data editors depend on the file name (language, delimiter), not just the kind. */
+const hasPathSettings = (d: Doc) => d.kind === "code" || d.kind === "data";
+
 /** Apply a change of kind or read-only status to a document's editor, keeping its text and undo history. */
 function reconfigure(d: Doc) {
   const effects = kindConf.reconfigure(kindExtensions(d));
@@ -1009,6 +1012,8 @@ async function saveDoc(d: Doc, saveAs = false): Promise<boolean> {
     d.kind = kindOf(path);
     reconfigure(d);
     if (d === doc) applyLayout();
+  } else if (pathChanged && hasPathSettings(d)) {
+    reconfigure(d); // data.csv → data.tsv, app.ts → app.py: new delimiter or language
   }
   d.savedText = text;
   d.dirty = false;
@@ -1062,6 +1067,8 @@ const sidebar = createSidebar({
       if (kindOf(d.path) !== d.kind) {
         d.kind = kindOf(d.path);
         reconfigure(d);
+      } else if (hasPathSettings(d)) {
+        reconfigure(d); // same kind, but the delimiter or language may differ
       }
     }
     if (!changed) return;
