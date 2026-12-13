@@ -24,7 +24,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 
 import { editorTheme, markdownHighlight } from "./editor-theme";
-import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath, rootLabel } from "./prefs";
+import { prefs, fileName, dirName, samePath, isInside, relativePath, invalidName, joinPath, rootLabel, folderName } from "./prefs";
 import { createSidebar, dailyFolder, newFileText } from "./sidebar";
 import { createTabStrip } from "./tabs";
 import { openSettings } from "./ai";
@@ -100,6 +100,14 @@ let mru: Doc[] = [];
 let nextDocId = 1;
 /** Paths of closed tabs, most recent last, for Ctrl+Shift+T. */
 const closedPaths: string[] = [];
+/** The default scratch folder ("scratch" in the app's data folder), once known. */
+let defaultScratch: string | null = null;
+void invoke<string>("default_scratch_dir").then(
+  (dir) => (defaultScratch = dir),
+  () => {},
+);
+/** Pending autosaves of scratch files. */
+const autosaveTimers = new Map<Doc, number>();
 
 /** Never equal to real text, so a document whose file was deleted stays dirty. */
 const ORPHANED = "\u0000orphaned";
@@ -203,6 +211,7 @@ function refreshDirty(text: string) {
     renderTabs();
     saveSession();
   }
+  if (dirty && isScratch(doc)) autosave(doc);
 }
 
 // ---------------------------------------------------------------------------
@@ -923,6 +932,7 @@ async function openPath(path: string, opts: { quiet?: boolean; at?: At; preview?
 /** Save/Don't save/Cancel for one document. True when it's fine to let it go. */
 async function confirmClose(d: Doc): Promise<boolean> {
   if (!d.dirty) return true;
+  if (isScratch(d)) return saveDoc(d); // scratch files save without asking
   if (d !== doc) await activate(d); // show what's being asked about
   const choice = await message(`Save changes to ${docName(d)}?`, {
     title: "Inkwell",
@@ -936,8 +946,21 @@ async function confirmClose(d: Doc): Promise<boolean> {
 async function closeDoc(d: Doc) {
   if (await confirmClose(d)) {
     if (d === doc) savePosition();
-    removeDoc(d);
+    dropDoc(d);
   }
+}
+
+/** Remove a tab whose edits are saved or let go. An empty scratch file goes to the Recycle Bin with it. */
+function dropDoc(d: Doc) {
+  const path = d.path;
+  const empty = !!path && isScratch(d) && stateOf(d)?.doc.toString().trim() === "";
+  removeDoc(d);
+  if (!empty) return;
+  if (closedPaths[closedPaths.length - 1] === path) closedPaths.pop(); // nothing to reopen
+  invoke("trash_path", { path }).then(() => {
+    sidebar.removeRecent(path);
+    void sidebar.refresh();
+  }, reportError);
 }
 
 /** Close several tabs, stopping if the user cancels one. */
@@ -945,7 +968,7 @@ async function closeDocs(list: Doc[]) {
   for (const d of list) {
     if (!docs.includes(d)) continue;
     if (!(await confirmClose(d))) return;
-    removeDoc(d);
+    dropDoc(d);
   }
 }
 
@@ -1681,6 +1704,9 @@ function moreMenu(): MenuItem[] {
     { label: "New document", shortcut: "Ctrl+N", action: newDocument },
     { label: "New file in folder", shortcut: "Ctrl+Alt+N", action: newFileInFolder },
     { label: "New daily note", action: dailyNote },
+    { label: "New scratch file", shortcut: "Ctrl+Shift+N", action: newScratch },
+    { label: "Open scratch folder", action: openScratchFolder },
+    { label: "Scratch folder…", action: chooseScratchFolder },
     { label: "Open file…", shortcut: "Ctrl+O", action: openDialog },
     { label: "Open folder…", action: () => $("btn-open-folder").click() },
     { label: "Add folder to sidebar…", action: () => sidebar.chooseFolderToAdd() },
@@ -1742,6 +1768,89 @@ function dailyNote() {
   const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
   const sub = dailyFolder();
   return createAndOpen(joinPath(sub ? joinPath(root, sub) : root, `${date}.md`));
+}
+
+// ---------------------------------------------------------------------------
+// Scratch files: quick, auto-named notes in one folder that save as you type
+
+/** Where scratch files go: the folder chosen with "Scratch folder…", else the default. */
+const scratchDir = () => prefs.get("scratchFolder", "") || defaultScratch;
+
+/** A file in the scratch folder (or beneath it): saved as you type, closed without asking. */
+function isScratch(d: Doc) {
+  const dir = scratchDir();
+  return !!d.path && !!dir && isInside(d.path, dir);
+}
+
+/** Save a scratch file shortly after typing stops. */
+function autosave(d: Doc) {
+  clearTimeout(autosaveTimers.get(d));
+  autosaveTimers.set(
+    d,
+    window.setTimeout(async () => {
+      autosaveTimers.delete(d);
+      if (!docs.includes(d) || !d.dirty || !isScratch(d)) return;
+      if (!(await saveDoc(d))) return;
+      // Typing during the write counts: the save marked it clean, so check again.
+      if (d === doc) refreshDirty(view.state.doc.toString());
+    }, 800),
+  );
+}
+
+/** Create scratch-YYYY-MM-DD-HHMM.md in the scratch folder and open it, ready to type. */
+async function newScratch() {
+  const dir = scratchDir();
+  if (!dir) return toast("The scratch folder isn't available");
+  const now = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+  try {
+    const name = await invoke<string>("free_name", { dir, name: `scratch-${stamp}.md`, folder: false });
+    const path = joinPath(dir, name);
+    await invoke<boolean>("ensure_file", { path, contents: "" });
+    void sidebar.refresh();
+    if (await openPath(path)) view.focus();
+  } catch (err) {
+    reportError(err);
+  }
+}
+
+/** Show the scratch folder in the sidebar, creating it if needed. */
+async function openScratchFolder() {
+  const dir = scratchDir();
+  if (!dir) return toast("The scratch folder isn't available");
+  if ((await invoke<string | null>("path_kind", { path: dir })) !== "dir") {
+    try {
+      await invoke("create_dir", { path: dir });
+    } catch (err) {
+      return reportError(err);
+    }
+  }
+  if (sidebar.roots().some((r) => samePath(r, dir))) sidebar.show();
+  else sidebar.addFolders([dir]);
+}
+
+/** Pick where scratch files go: browse for a folder, or go back to the default. */
+function chooseScratchFolder() {
+  const current = scratchDir();
+  const use = (dir: string) => {
+    prefs.set("scratchFolder", samePath(dir, defaultScratch) ? "" : dir);
+    toast(`Scratch files go to ${folderName(dir)}`);
+  };
+  const browse = async () => {
+    const picked = await open({ directory: true, defaultPath: current ?? undefined });
+    if (typeof picked === "string") use(picked);
+  };
+  openPalette({
+    placeholder: current ? `Scratch files go to ${current}` : "Scratch folder",
+    empty: "",
+    items: () => [
+      { label: "Browse…", detail: "Pick a folder for scratch files", run: browse },
+      ...(prefs.get("scratchFolder", "") && defaultScratch
+        ? [{ label: "Use the default folder", detail: defaultScratch, run: () => use(defaultScratch!) }]
+        : []),
+    ],
+  });
 }
 
 $("btn-more").addEventListener("click", (e) => showMenuAt(moreMenu(), e.currentTarget as HTMLElement));
@@ -1843,7 +1952,7 @@ window.addEventListener(
     else if (k === "p") handle(() => quickOpen(e.shiftKey ? ">" : ""));
     else if (k === "o") handle(openDialog);
     else if (k === "s") handle(() => saveDocument(e.shiftKey));
-    else if (k === "n") handle(newDocument);
+    else if (k === "n") handle(e.shiftKey ? newScratch : newDocument);
     else if (k === "\\" || (k === "b" && !e.shiftKey && !inEditor)) handle(toggleSidebar);
     else if (k === "e" && e.shiftKey) handle(exportPdf);
     else if (k === "1") handle(() => setMode("edit"));
@@ -1878,6 +1987,7 @@ void appWindow.onResized(() => void refreshMaxGlyph());
 async function readyToQuit(): Promise<boolean> {
   savePosition();
   refreshDirty(view.state.doc.toString()); // typing since the last render counts
+  for (const d of docs) if (d.dirty && isScratch(d)) await saveDoc(d);
   saveSession();
   try {
     await keepUnsaved();

@@ -10,6 +10,7 @@ A fast markdown editor and viewer. Edit on the left, preview on the right, and t
 | \`Ctrl+S\` / \`Ctrl+Shift+S\` | Save / Save as |
 | \`Ctrl+N\` | New document |
 | \`Ctrl+Alt+N\` | New file in the sidebar folder |
+| \`Ctrl+Shift+N\` | New scratch file (saves as you type) |
 | \`Ctrl+P\` | Go to a file in the folder |
 | \`Ctrl+\\\` | Toggle the sidebar |
 | \`Ctrl+1\` \`Ctrl+2\` \`Ctrl+3\` | Edit · Split · Preview |

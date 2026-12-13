@@ -209,6 +209,13 @@ fn unsaved_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("unsaved.json"))
 }
 
+/// The default folder for scratch files: "scratch" in the app's data folder.
+#[tauri::command]
+fn default_scratch_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("scratch").display().to_string())
+}
+
 /// The unsaved edits from the last run, or None if there were none.
 #[tauri::command]
 async fn read_unsaved(app: tauri::AppHandle) -> Option<String> {
@@ -361,6 +368,7 @@ fn main() {
             watch_files,
             read_unsaved,
             write_unsaved,
+            default_scratch_dir,
             list_dir,
             initial_file,
             names::document_name,
