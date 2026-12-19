@@ -1333,6 +1333,10 @@ button {
   background: none;
   color: var(--fg);
   font-size: 0.84em;
+  /* Wrap long lines like the editor does, instead of hiding them past the
+     right edge behind a scrollbar that WebView2 only shows on hover. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .markdown-body hr {
