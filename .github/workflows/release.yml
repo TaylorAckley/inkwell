@@ -3,12 +3,28 @@ name: Release
 # Push a tag like v0.2.0 to build and sign the NSIS installer and attach it,
 # with latest.json for the updater, to a draft release. Installed copies of
 # Inkwell see the update once the draft is published.
+#
+# Or run it by hand on main (Actions > Release > Run workflow) with the version
+# in tauri.conf.json, such as 0.2.0: it builds main and, after the build
+# succeeds, creates the tag v0.2.0 on the commit it built (or reuses it, on a
+# re-run). A tag made with the workflow's own token doesn't start this workflow
+# again.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, as in tauri.conf.json (e.g. 0.6.1). Run on main."
+        required: true
+        type: string
 
 permissions:
   contents: read
+
+# The tag being released: the pushed tag, or v<version> for a manual run.
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
 
 jobs:
   # The build runs third-party code (npm and Cargo dependencies), so it only gets a read-only token.
@@ -22,8 +38,10 @@ jobs:
 
       - name: Check tag matches app version
         env:
-          TAG: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
+          if ($env:EVENT -eq "workflow_dispatch" -and $env:REF -ne "refs/heads/main") { throw "Run this workflow by hand on main, not $env:REF" }
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ($env:TAG -ne "v$version") { throw "Tag $env:TAG does not match tauri.conf.json version $version" }
 
@@ -69,10 +87,27 @@ jobs:
           name: installer
           path: installer
 
+      # A manual run has no tag yet: make it on the commit that was built.
+      # A tag that already points at that commit (from an earlier attempt of
+      # this run) is reused, so a re-run can finish; a tag anywhere else stops
+      # the run, so an existing release is never moved.
+      - name: Create tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $TAG already exists on $existing, not on $GITHUB_SHA"
+              exit 1
+            fi
+            echo "Tag $TAG already on $GITHUB_SHA; reusing it"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"
+          fi
+
       # What the updater reads from releases/latest/download/latest.json.
       - name: Write latest.json
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           exe=$(cd installer && ls *.exe)
           jq -n \
@@ -87,7 +122,6 @@ jobs:
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" installer/*.exe installer/*.exe.sig installer/latest.json \
             --repo "$GITHUB_REPOSITORY" \
