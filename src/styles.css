@@ -1290,7 +1290,8 @@ button {
 
 .markdown-body pre {
   position: relative;
-  padding: 14px 18px;
+  /* Wide enough on the right that wrapped lines stay clear of the copy button. */
+  padding: 14px 46px 14px 18px;
   overflow-x: auto;
   border-radius: 8px;
   background: var(--code-bg);
@@ -1333,6 +1334,10 @@ button {
   background: none;
   color: var(--fg);
   font-size: 0.84em;
+  /* Wrap long lines like the editor does, instead of hiding them past the
+     right edge behind a scrollbar that WebView2 only shows on hover. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .markdown-body hr {
@@ -1542,6 +1547,9 @@ button {
     max-width: none;
     padding: 0;
     font-size: 11pt;
+  }
+  .markdown-body pre {
+    padding-right: 18px;
   }
   .markdown-body pre,
   .markdown-body pre code {
