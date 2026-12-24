@@ -13,6 +13,17 @@ final md.ExtensionSet inkwellExtensions = md.ExtensionSet(
     const MathBlockSyntax(),
     const HtmlBlockSyntax(),
     ...md.ExtensionSet.gitHubFlavored.blockSyntaxes,
+    // The standard syntaxes, but for the last one.
+    const md.EmptyBlockSyntax(),
+    const md.SetextHeaderSyntax(),
+    const md.HeaderSyntax(),
+    const md.CodeBlockSyntax(),
+    const md.BlockquoteSyntax(),
+    const md.HorizontalRuleSyntax(),
+    const md.UnorderedListSyntax(),
+    const md.OrderedListSyntax(),
+    const md.LinkReferenceDefinitionSyntax(),
+    const ParagraphSyntax(),
   ],
   [
     HtmlInlineSyntax(),
@@ -21,50 +32,43 @@ final md.ExtensionSet inkwellExtensions = md.ExtensionSet(
   ],
 );
 
-/// [markdown] parsed the way flutter_markdown_plus parses it for rendering.
-List<md.Node> parseMarkdown(String markdown) =>
-    md.Document(extensionSet: inkwellExtensions, encodeHtml: false).parseLines(const LineSplitter().convert(markdown));
+/// [markdown] as the elements flutter_markdown_plus draws.
+List<md.Node> parseMarkdown(String markdown) => md.Document(
+      extensionSet: inkwellExtensions,
+      withDefaultBlockSyntaxes: false,
+      encodeHtml: false,
+    ).parseLines(const LineSplitter().convert(markdown));
+
+/// A paragraph, ended early when it gets extremely long: a log file, say,
+/// that has no blank lines. The time to parse the text in a paragraph grows
+/// with the square of its length.
+class ParagraphSyntax extends md.ParagraphSyntax {
+  const ParagraphSyntax();
+
+  static const int _maxLength = 16 * 1024;
+
+  @override
+  md.Node? parse(md.BlockParser parser) {
+    final text = StringBuffer(parser.current.content);
+    parser.advance();
+    while (!parser.isDone && text.length < _maxLength) {
+      final next = interruptedBy(parser);
+      // The lines so far are a heading, underlined with === or ---.
+      if (next is md.SetextHeaderSyntax) return null;
+      if (next != null) break;
+      text.write('\n${parser.current.content}');
+      parser.advance();
+    }
+    return md.Element('p', [md.UnparsedContent(text.toString().trimRight())]);
+  }
+}
 
 const Set<String> headingTags = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
 
-/// A heading: its [level], 1 to 6, and its text without formatting.
-class Heading {
-  const Heading(this.level, this.text);
-
-  final int level;
-  final String text;
-}
-
-/// What the viewer needs to know about a document besides its text.
-class DocumentParts {
-  const DocumentParts({required this.headings, required this.footnotes});
-
-  /// Every heading in document order: the same headings, with the same text,
-  /// that the renderer draws.
-  final List<Heading> headings;
-
-  /// The footnotes at the end of the document, as `li` elements by id (`fn-1`).
-  final Map<String, md.Element> footnotes;
-
-  factory DocumentParts.of(String markdown) {
-    final headings = <Heading>[];
-    final footnotes = <String, md.Element>{};
-    void walk(List<md.Node> nodes) {
-      for (final node in nodes) {
-        if (node is! md.Element) continue;
-        if (headingTags.contains(node.tag)) {
-          headings.add(Heading(int.parse(node.tag.substring(1)), node.textContent));
-          continue;
-        }
-        final id = node.attributes['id'];
-        if (node.tag == 'li' && id != null) footnotes[id] = node;
-        if (node.children case final children?) walk(children);
-      }
-    }
-
-    walk(parseMarkdown(markdown));
-    return DocumentParts(headings: headings, footnotes: footnotes);
-  }
+/// The language of a fenced code block's `code` element, if it has one.
+String? codeLanguage(md.Node code) {
+  final cls = code is md.Element ? code.attributes['class'] : null;
+  return cls != null && cls.startsWith('language-') ? cls.substring('language-'.length) : null;
 }
 
 /// `math` elements carry TeX; `display` is `"true"` for display math.

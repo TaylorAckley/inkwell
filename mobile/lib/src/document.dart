@@ -1,5 +1,12 @@
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'package:markdown/markdown.dart' as md;
+
+import 'anchors.dart';
+import 'syntax.dart';
 
 /// The largest file the viewer opens. The Android side enforces it while
 /// reading; this is the same limit for the message.
@@ -47,5 +54,198 @@ String stripFrontMatter(String text) {
   return match == null ? text : text.substring(match.end);
 }
 
-/// The Markdown to render for a file's bytes.
-String markdownFromBytes(Uint8List bytes) => stripFrontMatter(decodeText(bytes));
+/// A part of the page that's laid out on its own, so that only the parts near
+/// the screen need to be. Each is a top-level element of the document, or a
+/// slice of one that can get very long.
+sealed class DocumentBlock {
+  const DocumentBlock();
+}
+
+/// A paragraph, heading, table and so on.
+class ElementBlock extends DocumentBlock {
+  const ElementBlock(this.element);
+
+  final md.Element element;
+}
+
+/// Slice [index] of a long code block.
+class CodeSliceBlock extends DocumentBlock {
+  const CodeSliceBlock(this.code, this.index);
+
+  final LongCode code;
+  final int index;
+
+  bool get isFirst => index == 0;
+  bool get isLast => index == code.slices.length - 1;
+}
+
+/// A code block too long to lay out, or highlight, in one go.
+class LongCode {
+  const LongCode({required this.text, required this.language, required this.slices, required this.longestLine});
+
+  final String text;
+  final String? language;
+  final List<String> slices;
+
+  /// The length of the longest line, which sets how far all slices scroll.
+  final int longestLine;
+}
+
+class Heading {
+  const Heading({required this.element, required this.block, required this.slug});
+
+  final md.Element element;
+
+  /// The index of the block it's in.
+  final int block;
+
+  /// What `#links` call it.
+  final String slug;
+
+  /// 1 to 6.
+  int get level => int.parse(element.tag.substring(1));
+
+  /// Its text, without formatting.
+  String get text => element.textContent;
+}
+
+/// A parsed document.
+class MarkdownDocument {
+  const MarkdownDocument({
+    required this.blocks,
+    required this.headings,
+    required this.footnotes,
+    required this.footnoteRefs,
+    required this.isLong,
+  });
+
+  final List<DocumentBlock> blocks;
+
+  /// Every heading, in document order.
+  final List<Heading> headings;
+
+  /// The footnotes at the end of the document, as `li` elements by id (`fn-1`).
+  final Map<String, md.Element> footnotes;
+
+  /// The index of the block with each footnote reference, by id (`fnref-1`).
+  final Map<String, int> footnoteRefs;
+
+  /// Whether laying out all of it at once would be noticeably slow.
+  final bool isLong;
+
+  factory MarkdownDocument.parse(String markdown) {
+    final blocks = [
+      for (final node in parseMarkdown(markdown))
+        if (node is md.Element) ..._split(node),
+    ];
+    final headings = <(md.Element, int)>[];
+    final footnotes = <String, md.Element>{};
+    final footnoteRefs = <String, int>{};
+
+    void walk(md.Element element, int block) {
+      if (headingTags.contains(element.tag)) headings.add((element, block));
+      if (element.attributes['id'] case final id?) {
+        if (element.tag == 'li') footnotes[id] = element;
+        if (element.tag == 'a') footnoteRefs[id] = block;
+      }
+      for (final child in element.children ?? const <md.Node>[]) {
+        if (child is md.Element) walk(child, block);
+      }
+    }
+
+    for (final (index, block) in blocks.indexed) {
+      if (block is ElementBlock) walk(block.element, index);
+    }
+    final slugs = headingSlugs(headings.map((heading) => heading.$1.textContent));
+    return MarkdownDocument(
+      blocks: blocks,
+      headings: [
+        for (final (index, (element, block)) in headings.indexed)
+          Heading(element: element, block: block, slug: slugs[index]),
+      ],
+      footnotes: footnotes,
+      footnoteRefs: footnoteRefs,
+      isLong: markdown.length > 32 * 1024,
+    );
+  }
+
+  /// The document in a file's bytes. Throws [FormatException] for binary files.
+  factory MarkdownDocument.fromBytes(Uint8List bytes) => MarkdownDocument.parse(stripFrontMatter(decodeText(bytes)));
+
+  /// [MarkdownDocument.fromBytes], on another isolate when it takes long
+  /// enough to freeze the screen.
+  static Future<MarkdownDocument> load(Uint8List bytes) async => bytes.length > 64 * 1024
+      ? await Isolate.run(() => MarkdownDocument.fromBytes(bytes))
+      : MarkdownDocument.fromBytes(bytes);
+}
+
+const int _listSlice = 20;
+const int _tableSlice = 50;
+const int _codeSlice = 100;
+
+/// [element] as blocks: itself, or slices of it when it's long.
+Iterable<DocumentBlock> _split(md.Element element) sync* {
+  final children = element.children ?? const <md.Node>[];
+  switch (element.tag) {
+    case 'section':
+      for (final child in children) {
+        if (child is md.Element) yield* _split(child);
+      }
+    case 'ul' || 'ol' when children.length > _listSlice:
+      final start = int.parse(element.attributes['start'] ?? '1');
+      for (var i = 0; i < children.length; i += _listSlice) {
+        final slice = md.Element(element.tag, children.sublist(i, math.min(i + _listSlice, children.length)));
+        if (element.tag == 'ol') slice.attributes['start'] = '${start + i}';
+        yield ElementBlock(slice);
+      }
+    case 'table':
+      yield* _splitTable(element);
+    case 'pre':
+      yield* _splitCode(element);
+    default:
+      yield ElementBlock(element);
+  }
+}
+
+/// A long table as several, each with the header, so it's also in view
+/// further down.
+Iterable<DocumentBlock> _splitTable(md.Element table) sync* {
+  final parts = table.children!.cast<md.Element>();
+  final rows = parts.last.children ?? const <md.Node>[];
+  // Not worth a second header for a few rows more.
+  if (parts.last.tag != 'tbody' || rows.length <= _tableSlice * 1.5) {
+    yield ElementBlock(table);
+    return;
+  }
+  for (var i = 0; i < rows.length; i += _tableSlice) {
+    final slice = md.Element('tbody', rows.sublist(i, math.min(i + _tableSlice, rows.length)));
+    yield ElementBlock(md.Element('table', [...parts.take(parts.length - 1), slice]));
+  }
+}
+
+Iterable<DocumentBlock> _splitCode(md.Element pre) sync* {
+  final text = pre.textContent.replaceFirst(RegExp(r'\n$'), '');
+  final lines = text.split('\n');
+  final language = codeLanguage(pre.children!.first);
+  if (lines.length <= _codeSlice * 1.5 || language == 'math') {
+    yield ElementBlock(pre);
+    return;
+  }
+  final slices = <String>[];
+  for (var start = 0; start < lines.length;) {
+    var end = math.min(start + _codeSlice, lines.length);
+    // Slices are highlighted separately, so end at a blank line if there's
+    // one near: it's less likely to be inside a comment or a string.
+    if (end < lines.length) {
+      final blank = lines.lastIndexWhere((line) => line.trim().isEmpty, end - 1);
+      if (blank > start + _codeSlice * 3 ~/ 4) end = blank + 1;
+    }
+    slices.add(lines.sublist(start, end).join('\n'));
+    start = end;
+  }
+  final longestLine = lines.fold(0, (longest, line) => math.max(longest, line.length));
+  final code = LongCode(text: text, language: language, slices: slices, longestLine: longestLine);
+  for (var i = 0; i < slices.length; i++) {
+    yield CodeSliceBlock(code, i);
+  }
+}
