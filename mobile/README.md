@@ -9,6 +9,11 @@ A Markdown viewer for Android, written in Flutter. It doesn't edit or browse fol
 - **Raw HTML:** headings, links, images, lists, tables, `<details>`, `<kbd>`, `<sub>` and similar tags show like their Markdown equivalents. Other tags are dropped and their text kept.
 - **Finding your way:** the outline button lists the headings and marks the section you're in. Tapping a footnote number shows the note without leaving the page.
 - **Copying:** text can be selected, and each code block has a copy button.
+- **Long documents:** only the part around the screen is laid out, so they open and scroll quickly. This changes a few things:
+  - "Select all" covers only what's laid out in documents over 32 KB. Shorter ones are copied whole.
+  - Tables over 75 rows repeat their header every 50 rows.
+  - Code blocks over 150 lines are highlighted about 100 lines at a time, so a comment or string that spans two parts can get the wrong colour in the second.
+  - Paragraphs over 16 KB, such as a log without blank lines, are split.
 - **Look:** the desktop preview's colours and type, light or dark to match the phone.
 - **Links:** web and email links open in their apps, and `#heading` links scroll to the heading.
 - **Limits:** files up to 5 MB, as UTF-8 or UTF-16 with a byte-order mark.
@@ -28,13 +33,14 @@ Because apps often label `.md` files `text/plain`, Inkwell also shows up under "
 | `lib/main.dart` | App setup |
 | `lib/src/viewer_page.dart` | The screen: opening files, link handling, empty and error states |
 | `lib/src/sheets.dart` | The outline and footnote sheets |
-| `lib/src/markdown_view.dart` | Rendering: headings, code blocks, math, footnote references |
+| `lib/src/document_view.dart` | The scrolling page: lays out blocks near the screen, jumps to headings |
+| `lib/src/markdown_view.dart` | Rendering a block: headings, code blocks, math, footnote references |
 | `lib/src/inline_text.dart` | Inline formatting and math for headings and footnotes |
 | `lib/src/images.dart` | Web, `data:` and SVG images |
-| `lib/src/syntax.dart` | Math and HTML-comment syntax added to GitHub-flavoured Markdown, and a document's headings and footnotes |
+| `lib/src/syntax.dart` | Math and HTML-comment syntax added to GitHub-flavoured Markdown |
 | `lib/src/html.dart` | Raw HTML as Markdown elements |
 | `lib/src/theme.dart` | The desktop palette and type |
-| `lib/src/document.dart` | Decoding bytes, stripping front matter |
+| `lib/src/document.dart` | A file's bytes as a document: decoding, stripping front matter, splitting into blocks, finding headings and footnotes |
 | `lib/src/anchors.dart` | Heading slugs for `#links` |
 | `lib/src/file_channel.dart` | The channel to `MainActivity.kt` |
 | `android/app/src/main/AndroidManifest.xml` | "Open with" and "Share" registration |

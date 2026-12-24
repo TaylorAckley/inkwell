@@ -1,6 +1,7 @@
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkwell_viewer/src/anchors.dart';
+import 'package:inkwell_viewer/src/document.dart';
 import 'package:inkwell_viewer/src/markdown_view.dart';
 import 'package:inkwell_viewer/src/syntax.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -71,27 +72,18 @@ void main() {
     });
 
     test('repeated headings get numbered', () {
-      expect(HeadingAnchors(['Intro', 'Intro', 'Intro']).slugs, ['intro', 'intro-1', 'intro-2']);
-      expect(HeadingAnchors(['Intro', 'Intro-1', 'Intro']).slugs, ['intro', 'intro-1', 'intro-2']);
+      expect(headingSlugs(['Intro', 'Intro', 'Intro']), ['intro', 'intro-1', 'intro-2']);
+      expect(headingSlugs(['Intro', 'Intro-1', 'Intro']), ['intro', 'intro-1', 'intro-2']);
     });
 
     test('many repeated headings stay fast', () {
-      final anchors = HeadingAnchors(List.filled(20000, 'Intro'));
-      expect(anchors.slugs.last, 'intro-19999');
-    });
-
-    test('every render pass gets the same keys', () {
-      final anchors = HeadingAnchors(['A', 'B']);
-      final first = [anchors.register(), anchors.register()];
-      final second = [anchors.register(), anchors.register()];
-      expect(second, first);
-      expect(first.toSet().length, 2);
+      expect(headingSlugs(List.filled(20000, 'Intro')).last, 'intro-19999');
     });
   });
 
-  test('DocumentParts finds the headings the renderer draws', () {
+  test('MarkdownDocument finds the headings the renderer draws', () {
     const doc = '# One\n\n> ## Two *em*\n\n```\n# not a heading\n```\n\nThree\n=====\n\n- ### Four';
-    final headings = DocumentParts.of(doc).headings;
+    final headings = MarkdownDocument.parse(doc).headings;
     expect([for (final h in headings) (h.level, h.text)], [(1, 'One'), (2, 'Two em'), (1, 'Three'), (3, 'Four')]);
   });
 

@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'document.dart';
 import 'inline_text.dart';
-import 'syntax.dart';
 import 'theme.dart';
 
 /// The document's [headings] in a bottom sheet, with the [current] one marked

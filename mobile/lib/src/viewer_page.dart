@@ -2,15 +2,13 @@
 // whose ThemeData differs from material_ui's. Move to material_ui once they do.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'anchors.dart';
 import 'document.dart';
+import 'document_view.dart';
 import 'file_channel.dart';
-import 'markdown_view.dart';
 import 'sheets.dart';
-import 'syntax.dart';
 
 /// The one screen: the open document, or a prompt to open one.
 class ViewerPage extends StatefulWidget {
@@ -23,26 +21,33 @@ class ViewerPage extends StatefulWidget {
 }
 
 class _ViewerPageState extends State<ViewerPage> {
-  final ScrollController _scroll = ScrollController();
   bool _loading = true;
+  int _loads = 0;
   String? _name;
-  String? _markdown;
   String? _error;
-  DocumentParts? _parts;
-  HeadingAnchors? _anchors;
+  MarkdownDocument? _document;
+
+  /// The view of [_document]; a new one for each document.
+  GlobalKey<DocumentViewState> _view = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    widget.files.listen(onLoading: () => setState(() => _loading = true), onOpened: _show);
+    widget.files.listen(onLoading: _startLoading, onOpened: _show);
     _open(widget.files.initialFile, initial: true);
   }
 
   @override
   void dispose() {
     widget.files.dispose();
-    _scroll.dispose();
     super.dispose();
+  }
+
+  /// Returns the number of this load, which is the last one if it's still
+  /// [_loads] when it's done.
+  int _startLoading() {
+    setState(() => _loading = true);
+    return ++_loads;
   }
 
   /// Opens the file from [source]. Null means nothing to open: started from
@@ -52,7 +57,7 @@ class _ViewerPageState extends State<ViewerPage> {
       final file = await source();
       if (!mounted) return;
       if (file != null) {
-        _show(file);
+        await _show(file);
       } else if (initial) {
         setState(() => _loading = false);
       }
@@ -71,13 +76,11 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
-  void _show(OpenedFile file) {
+  Future<void> _show(OpenedFile file) async {
     // A slow load (a OneDrive download, say) that finished after a newer one.
     if (file.superseded) return;
-    // An outline or footnote sheet belongs to the document being replaced.
-    Navigator.of(context).popUntil((route) => route.isFirst);
-    String? markdown;
-    DocumentParts? parts;
+    final load = _startLoading();
+    MarkdownDocument? document;
     String? error;
     final bytes = file.bytes;
     if (file.error == 'too_large') {
@@ -86,22 +89,26 @@ class _ViewerPageState extends State<ViewerPage> {
       error = "Inkwell couldn't read ${file.name}.";
     } else {
       try {
-        markdown = markdownFromBytes(bytes);
-        parts = DocumentParts.of(markdown);
+        document = await MarkdownDocument.load(bytes);
       } on FormatException catch (e) {
-        markdown = null;
         error = '${file.name}: ${e.message}';
+      } catch (e) {
+        // Thousands of nested quotes overflow the stack, for one.
+        debugPrint("Couldn't parse ${file.name}. $e");
+        error = "Inkwell couldn't show ${file.name}.";
       }
+      // Another file started loading while this one was being parsed.
+      if (!mounted || load != _loads) return;
     }
+    // An outline or footnote sheet belongs to the document being replaced.
+    Navigator.of(context).popUntil((route) => route.isFirst);
     setState(() {
       _loading = false;
       _name = file.name;
-      _markdown = markdown;
-      _parts = parts;
-      _anchors = parts == null ? null : HeadingAnchors(parts.headings.map((heading) => heading.text));
       _error = error;
+      _document = document;
+      _view = GlobalKey();
     });
-    if (markdown != null && _scroll.hasClients) _scroll.jumpTo(0);
   }
 
   void _pick() => _open(widget.files.pickFile);
@@ -116,12 +123,12 @@ class _ViewerPageState extends State<ViewerPage> {
     if (href == null || href.isEmpty) return;
     if (href.startsWith('#')) {
       final fragment = href.substring(1);
-      final footnotes = _parts?.footnotes;
-      final footnote = footnotes?[fragment] ?? footnotes?[decodeFragment(fragment)];
+      final footnotes = _document!.footnotes;
+      final footnote = footnotes[fragment] ?? footnotes[decodeFragment(fragment)];
       if (footnote != null) {
         await showFootnote(context, label: text, footnote: footnote, onTapLink: _onTapLink);
       } else {
-        await _scrollTo(_anchors?.contextFor(fragment));
+        await _view.currentState?.scrollToFragment(fragment);
       }
       return;
     }
@@ -139,30 +146,12 @@ class _ViewerPageState extends State<ViewerPage> {
     if (!opened && mounted) _snack("Couldn't open $href");
   }
 
-  Future<void> _scrollTo(BuildContext? target) async {
-    if (target == null) return;
-    await Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
-  }
-
   Future<void> _openOutline() async {
-    final anchors = _anchors!;
-    final index = await showOutline(context, headings: _parts!.headings, current: _currentHeading());
+    final view = _view;
+    final current = view.currentState?.currentHeading() ?? -1;
+    final index = await showOutline(context, headings: _document!.headings, current: current);
     // Another file may have opened while the outline was up.
-    if (index != null && mounted && anchors == _anchors) await _scrollTo(anchors.contextAt(index));
-  }
-
-  /// The heading of the section at the top of the screen, or -1 above the first.
-  int _currentHeading() {
-    // Where scrolling to a heading lands is rounded, so allow a little.
-    final top = _scroll.offset + 8;
-    var current = -1;
-    for (var i = 0; i < _parts!.headings.length; i++) {
-      final heading = _anchors!.contextAt(i)?.findRenderObject();
-      if (heading == null) continue;
-      if (RenderAbstractViewport.of(heading).getOffsetToReveal(heading, 0).offset > top) break;
-      current = i;
-    }
-    return current;
+    if (index != null && view == _view) await view.currentState?.scrollToHeading(index);
   }
 
   @override
@@ -171,7 +160,7 @@ class _ViewerPageState extends State<ViewerPage> {
       appBar: AppBar(
         title: Text(_name ?? 'Inkwell', overflow: TextOverflow.ellipsis),
         actions: [
-          if (_parts?.headings.isNotEmpty ?? false)
+          if (_document?.headings.isNotEmpty ?? false)
             IconButton(
               onPressed: _loading ? null : _openOutline,
               tooltip: 'Outline',
@@ -190,8 +179,8 @@ class _ViewerPageState extends State<ViewerPage> {
 
   Widget _body(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    final markdown = _markdown;
-    if (markdown == null) {
+    final document = _document;
+    if (document == null) {
       final error = _error;
       return _Prompt(
         icon: error == null ? Icons.description_outlined : Icons.error_outline,
@@ -200,22 +189,7 @@ class _ViewerPageState extends State<ViewerPage> {
         onOpen: _pick,
       );
     }
-    final anchors = _anchors!;
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    return Scrollbar(
-      controller: _scroll,
-      child: SingleChildScrollView(
-        controller: _scroll,
-        padding: EdgeInsets.fromLTRB(20, 12, 20, 48 + bottom),
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: SelectionArea(child: MarkdownView(data: markdown, anchors: anchors, onTapLink: _onTapLink)),
-          ),
-        ),
-      ),
-    );
+    return DocumentView(key: _view, document: document, onTapLink: _onTapLink);
   }
 }
 
