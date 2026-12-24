@@ -21,9 +21,8 @@ import kotlin.concurrent.thread
  *
  * A file arrives as a map of `name` plus either `bytes` (decoded in Dart) or
  * `error` (`too_large` or `unreadable`), and `superseded` when a newer load
- * started first. Unless it's shared text it also has its `uri`, and
- * `reopenable` when that can still be read after a restart. Reading happens
- * off the main thread: a OneDrive file may have to download first.
+ * started first. Unless it's shared text it also has its `uri`. Reading
+ * happens off the main thread: a OneDrive file may have to download first.
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
@@ -46,6 +45,7 @@ class MainActivity : FlutterActivity() {
                         val source = call.arguments<String>()?.let { uri -> fileSource(Uri.parse(uri)) }
                         if (source == null) result.success(null) else load(source) { file -> result.success(file) }
                     }
+                    "keepFile" -> result.success(call.arguments<String>()?.let { uri -> keepAccess(Uri.parse(uri)) } ?: false)
                     "forgetFile" -> {
                         call.arguments<String>()?.let { uri -> releaseAccess(Uri.parse(uri)) }
                         result.success(null)
@@ -164,7 +164,7 @@ class MainActivity : FlutterActivity() {
                     if (out.size() + n > MAX_BYTES) return mapOf("name" to name, "error" to "too_large")
                     out.write(buffer, 0, n)
                 }
-                mapOf("name" to name, "bytes" to out.toByteArray(), "reopenable" to keepAccess(uri))
+                mapOf("name" to name, "bytes" to out.toByteArray())
             }
         } catch (e: Exception) {
             // SecurityException (permission gone), FileNotFoundException, IOException.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 // The same Material as the app, see lib/main.dart.
@@ -18,12 +19,11 @@ import 'helpers.dart';
 String book(int sections, {String title = 'Chapter'}) =>
     [for (var i = 0; i < sections; i++) '## $title $i\n\n${'First words $i. ' * 20}\n\n${'Second words $i. ' * 20}'].join('\n\n');
 
-OpenedFile opened(String name, String text, {String? uri, bool reopenable = false}) =>
-    OpenedFile(name: name, bytes: file(name, text)['bytes']! as Uint8List, uri: uri, reopenable: reopenable);
+OpenedFile opened(String name, String text, {String? uri}) =>
+    OpenedFile(name: name, bytes: file(name, text)['bytes']! as Uint8List, uri: uri);
 
 /// [file] with a link, as MainActivity.kt sends it.
-Map<String, Object?> linked(String name, String text, {bool reopenable = false}) =>
-    {...file(name, text), 'uri': 'content://files/$name', 'reopenable': reopenable};
+Map<String, Object?> linked(String name, String text) => {...file(name, text), 'uri': 'content://files/$name'};
 
 void main() {
   late Directory storage;
@@ -42,13 +42,14 @@ void main() {
           if (file.path.endsWith('.md')) (file as File).readAsStringSync(),
       ]..sort();
 
-  /// Lets the app read and write its files.
-  Future<void> disk(WidgetTester tester) async {
+  /// Lets the app read and write its files. Not until it has settled if it's
+  /// [loading], because the spinner never does.
+  Future<void> disk(WidgetTester tester, {bool loading = false}) async {
     for (var i = 0; i < 20; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
       await tester.pump();
     }
-    await tester.pumpAndSettle();
+    if (!loading) await tester.pumpAndSettle();
   }
 
   Future<List<MethodCall>> start(
@@ -56,10 +57,18 @@ void main() {
     Object? initial,
     Object? picked,
     Map<String, Object?> readable = const {},
+    Set<String> lasting = const {},
   }) async {
     // Stop the app that ran before, if any.
     await tester.pumpWidget(const SizedBox());
-    final calls = mockAndroid(tester, initial: initial, picked: picked, readable: readable, storage: storage.path);
+    final calls = mockAndroid(
+      tester,
+      initial: initial,
+      picked: picked,
+      readable: readable,
+      lasting: lasting,
+      storage: storage.path,
+    );
     await tester.pumpWidget(InkwellViewerApp(key: UniqueKey(), files: FileChannel()));
     await disk(tester);
     expect(tester.takeException(), isNull);
@@ -70,7 +79,7 @@ void main() {
     testWidgets('has the newest first, up to twelve', (tester) async {
       final (files, forgotten) = await openList(tester);
       for (var i = 0; i < 14; i++) {
-        files.add(opened('$i.md', 'Text $i', uri: 'content://$i', reopenable: true));
+        files.add(opened('$i.md', 'Text $i', uri: 'content://$i'), reopenable: true);
       }
       expect([for (final file in files.list()) file.name], [for (var i = 13; i > 1; i--) '$i.md']);
       expect(forgotten(), ['content://0', 'content://1']);
@@ -78,7 +87,7 @@ void main() {
 
     testWidgets('has a file once, however it was opened', (tester) async {
       final (files, forgotten) = await openList(tester);
-      final first = files.add(opened('a.md', 'A', uri: 'content://picker/a', reopenable: true));
+      final first = files.add(opened('a.md', 'A', uri: 'content://picker/a'), reopenable: true);
       files.savePosition(first.id, const ReadingPosition(block: 3, fraction: .5));
       files.add(opened('b.md', 'B', uri: 'content://b'));
       // Not the lasting link this time.
@@ -99,7 +108,7 @@ void main() {
       final (files, _) = await openList(tester);
       await tester.runAsync(() async {
         final mail = files.add(opened('mail.md', 'Mail', uri: 'content://mail'));
-        final picked = files.add(opened('picked.md', 'Picked', uri: 'content://picked', reopenable: true));
+        final picked = files.add(opened('picked.md', 'Picked', uri: 'content://picked'), reopenable: true);
         expect(await files.readCopy(mail), 'Mail'.codeUnits);
         expect(await files.readCopy(picked), isNull);
         expect(copies(), ['Mail']);
@@ -109,17 +118,63 @@ void main() {
         expect(await files.readCopy(mail), 'Mail 2'.codeUnits);
 
         // Picked now, so the copy isn't needed any more.
-        files.add(opened('mail.md', 'Mail 2', uri: 'content://picked/mail', reopenable: true));
+        files.add(opened('mail.md', 'Mail 2', uri: 'content://picked/mail'), reopenable: true);
         expect(await files.readCopy(mail), isNull);
         expect(copies(), isEmpty);
       });
+    });
+
+    testWidgets('copies a file again when access to its link has ended', (tester) async {
+      final (files, _) = await openList(tester);
+      await tester.runAsync(() async {
+        files.add(opened('a.md', 'A', uri: 'content://a'), reopenable: true);
+        // Another app opened it, for now.
+        final again = files.add(opened('a.md', 'A', uri: 'content://a'));
+        expect(again.reopenable, isFalse);
+        expect(await files.readCopy(again), 'A'.codeUnits);
+
+        // Another link to it lasted, as far as is known.
+        files.add(opened('b.md', 'B', uri: 'content://picker/b'), reopenable: true);
+        final b = files.add(opened('b.md', 'B', uri: 'content://mail/b'));
+        expect(b.uri, 'content://picker/b');
+        expect(await files.readCopy(b), 'B'.codeUnits);
+      });
+    });
+
+    testWidgets('keeps everything it needs when it cannot be saved', (tester) async {
+      final (files, forgotten) = await openList(tester);
+      await tester.runAsync(() async {
+        final mail = files.add(opened('mail.md', 'Mail', uri: 'content://mail'));
+        final picked = files.add(opened('picked.md', 'Picked', uri: 'content://picked'), reopenable: true);
+        expect(copies(), isEmpty);
+        await files.readCopy(mail);
+        // In the way of the new list, like a full disk.
+        Directory('${storage.path}/recent/recent.json.new').createSync();
+        files
+          ..add(opened('mail.md', 'Mail', uri: 'content://picked/mail'), reopenable: true)
+          ..remove(mail)
+          ..remove(picked);
+        expect(await files.readCopy(mail), 'Mail'.codeUnits);
+        expect([for (final file in files.list()) file.uri], ['content://picked', 'content://mail']);
+        // Only the link that isn't in the list.
+        expect(forgotten(), ['content://picked/mail']);
+      });
+    });
+
+    testWidgets('does not bring back a file that was removed while it opened', (tester) async {
+      final (one, _) = await openList(tester);
+      final (two, _) = await openList(tester);
+      final mail = one.add(opened('mail.md', 'Mail', uri: 'content://mail'));
+      two.remove(mail);
+      one.reopened(mail);
+      expect(one.list(), isEmpty);
     });
 
     testWidgets('forgets a removed file', (tester) async {
       final (files, forgotten) = await openList(tester);
       await tester.runAsync(() async {
         final mail = files.add(opened('mail.md', 'Mail', uri: 'content://mail'));
-        final picked = files.add(opened('picked.md', 'Picked', uri: 'content://picked', reopenable: true));
+        final picked = files.add(opened('picked.md', 'Picked', uri: 'content://picked'), reopenable: true);
         files
           ..remove(mail)
           ..remove(picked);
@@ -133,7 +188,9 @@ void main() {
     testWidgets('survives a damaged file, and deletes stray copies', (tester) async {
       final folder = Directory('${storage.path}/recent')..createSync();
       File('${folder.path}/recent.json').writeAsStringSync('[{"id": 3}, "x", {');
-      File('${folder.path}/stray.md').writeAsStringSync('Stray');
+      File('${folder.path}/stray.md')
+        ..writeAsStringSync('Stray')
+        ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
       final (files, _) = await openList(tester);
       expect(files.list(), isEmpty);
       await tester.runAsync(() => files.readCopy(files.add(opened('a.md', 'A'))));
@@ -144,10 +201,20 @@ void main() {
     testWidgets('is shared by two running apps', (tester) async {
       final (one, _) = await openList(tester);
       final (two, _) = await openList(tester);
-      one.add(opened('one.md', '1', uri: 'content://1', reopenable: true));
-      two.add(opened('two.md', '2', uri: 'content://2', reopenable: true));
-      one.add(opened('three.md', '3', uri: 'content://3', reopenable: true));
+      one.add(opened('one.md', '1', uri: 'content://1'), reopenable: true);
+      two.add(opened('two.md', '2', uri: 'content://2'), reopenable: true);
+      one.add(opened('three.md', '3', uri: 'content://3'), reopenable: true);
       expect([for (final file in one.list()) file.name], ['three.md', 'two.md', 'one.md']);
+    });
+
+    testWidgets('leaves the copies alone that another running app is adding', (tester) async {
+      final folder = Directory('${storage.path}/recent')..createSync();
+      File('${folder.path}/a.md').writeAsStringSync('Not in the list yet');
+      File('${folder.path}/b.md.new').writeAsStringSync('Half');
+      final (files, _) = await openList(tester);
+      await tester.runAsync(() => files.readCopy(files.add(opened('c.md', 'C'))));
+      expect(copies(), ['C', 'Not in the list yet']);
+      expect(File('${folder.path}/b.md.new').existsSync(), isTrue);
     });
   });
 
@@ -303,7 +370,7 @@ void main() {
     });
 
     testWidgets('says so when a picked file is gone', (tester) async {
-      await start(tester, initial: linked('picked.md', '# Picked', reopenable: true));
+      await start(tester, initial: linked('picked.md', '# Picked'), lasting: {'content://files/picked.md'});
       await start(tester);
       await tester.tap(text('picked.md'));
       await disk(tester);
@@ -326,6 +393,39 @@ void main() {
       await fromAndroid(tester, 'fileOpened', linked('slow.md', '# Slow'));
       await disk(tester);
       expect(text('Slow'), findsNothing);
+      expect(text('Recent'), findsOneWidget);
+    });
+
+    testWidgets('a slow file does not replace one that was opened after going back', (tester) async {
+      await start(tester, initial: file('Shared text', '# Shared'));
+      await start(tester);
+      await fromAndroid(tester, 'fileLoading');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      // Its copy is still being read when the slow file arrives.
+      await tester.tap(text('Shared text'));
+      await tester.pump();
+      await fromAndroid(tester, 'fileOpened', linked('slow.md', '# Slow'));
+      await disk(tester);
+      expect(text('Shared'), findsOneWidget);
+      expect(text('Slow'), findsNothing);
+    });
+
+    testWidgets('a file that another app opens during the start is shown', (tester) async {
+      final ready = Completer<String>();
+      mockAndroid(tester, storage: ready.future);
+      await tester.pumpWidget(InkwellViewerApp(key: UniqueKey(), files: FileChannel()));
+      await fromAndroid(tester, 'fileLoading');
+      ready.complete(storage.path);
+      await disk(tester, loading: true);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await fromAndroid(tester, 'fileOpened', linked('one.md', '# One'));
+      await disk(tester);
+      expect(text('One'), findsOneWidget);
+      // Still started from the launcher.
+      await tester.binding.handlePopRoute();
+      await disk(tester);
       expect(text('Recent'), findsOneWidget);
     });
 
@@ -384,8 +484,13 @@ void main() {
     });
 
     testWidgets('a file that is not text is not remembered', (tester) async {
-      await start(tester, initial: {'name': 'photo.md', 'bytes': Uint8List(100), 'uri': 'content://photo'});
+      final calls = await start(
+        tester,
+        initial: {'name': 'photo.md', 'bytes': Uint8List(100), 'uri': 'content://photo'},
+        lasting: {'content://photo'},
+      );
       expect(find.textContaining("doesn't look like text"), findsOneWidget);
+      expect([for (final call in calls) call.method], isNot(contains('keepFile')));
       await start(tester);
       expect(text('Open a Markdown file'), findsOneWidget);
     });

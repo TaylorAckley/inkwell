@@ -26,6 +26,10 @@ class ViewerPage extends StatefulWidget {
 class _ViewerPageState extends State<ViewerPage> {
   bool _loading = true;
   int _loads = 0;
+
+  /// The last load that Android started: the file the app was opened with, or
+  /// one that was picked or opened since.
+  int _androidLoad = 0;
   String? _name;
   String? _error;
   MarkdownDocument? _document;
@@ -51,7 +55,7 @@ class _ViewerPageState extends State<ViewerPage> {
   @override
   void initState() {
     super.initState();
-    widget.files.listen(onLoading: _startLoading, onOpened: _show);
+    widget.files.listen(onLoading: () => _androidLoad = _startLoading(), onOpened: _onOpened);
     // Android may stop the app at any time once it's in the background.
     _lifecycle = AppLifecycleListener(onInactive: _savePosition, onResume: _refreshRecent);
     _open(widget.files.initialFile, initial: true);
@@ -89,16 +93,18 @@ class _ViewerPageState extends State<ViewerPage> {
   /// Opens the file from [source]. Null means nothing to open: started from
   /// the launcher ([initial]) or the picker was cancelled.
   Future<void> _open(Future<OpenedFile?> Function() source, {bool initial = false}) async {
+    final load = _loads;
     try {
       final file = await source();
       if (!mounted) return;
       if (file != null) {
-        await _show(file);
+        await _onOpened(file);
       } else if (initial) {
         await _recentReady;
         if (!mounted) return;
         setState(() {
-          _loading = false;
+          // Unless another app has opened a file by now.
+          if (load == _loads) _loading = false;
           _fromLauncher = true;
         });
       }
@@ -106,7 +112,7 @@ class _ViewerPageState extends State<ViewerPage> {
       if (!mounted) return;
       const message = "Couldn't open the file.";
       debugPrint('$message $e');
-      if (initial) {
+      if (initial && load == _loads) {
         setState(() {
           _loading = false;
           _error = message;
@@ -140,12 +146,15 @@ class _ViewerPageState extends State<ViewerPage> {
     );
   }
 
+  /// Shows a file that Android loaded, unless it was a slow load (a OneDrive
+  /// download, say) that finished after a newer one, or after going back.
+  Future<void> _onOpened(OpenedFile file) async {
+    if (!file.superseded && _androidLoad == _loads) await _show(file);
+  }
+
   /// Shows [file], or why it can't be. It's the copy that was kept of
   /// [copyOf], if that's given.
   Future<void> _show(OpenedFile file, {RecentFile? copyOf}) async {
-    // A slow load (a OneDrive download, say) that finished after a newer one,
-    // or after going back.
-    if (file.superseded || !_loading) return;
     final load = _startLoading();
     if (file.error == 'unreadable' && file.uri != null) {
       // Android's app switcher opens the app with the same file again, after
@@ -179,11 +188,19 @@ class _ViewerPageState extends State<ViewerPage> {
       if (!mounted || load != _loads) return;
     }
     RecentFile? current;
-    if (document != null) {
-      final title = document.headings.firstOrNull?.text.trim();
-      current = copyOf == null
-          ? _recentFiles?.add(file, title: title == null || title.isEmpty ? null : title)
-          : _recentFiles?.reopened(copyOf);
+    final recentFiles = _recentFiles;
+    if (document != null && recentFiles != null) {
+      if (copyOf != null) {
+        current = recentFiles.reopened(copyOf);
+      } else {
+        final reopenable = await recentFiles.keepAccess(file);
+        if (!mounted || load != _loads) {
+          if (reopenable) recentFiles.discard(file);
+          return;
+        }
+        final title = document.headings.firstOrNull?.text.trim();
+        current = recentFiles.add(file, title: title == null || title.isEmpty ? null : title, reopenable: reopenable);
+      }
     }
     // An outline or footnote sheet belongs to the document being replaced.
     Navigator.of(context).popUntil((route) => route.isFirst);

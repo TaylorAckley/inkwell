@@ -137,20 +137,41 @@ class RecentFiles {
     }
   }
 
-  void _save(List<RecentFile> files) {
+  /// Returns whether that worked. If not, such as when the storage is full,
+  /// the old list still needs its copies and links.
+  bool _save(List<RecentFile> files) {
     try {
       // Written next to it and then moved, so it's never half written.
       File('${_index.path}.new')
         ..writeAsStringSync(jsonEncode(files))
         ..renameSync(_index.path);
+      return true;
     } on Exception catch (e) {
       debugPrint("Couldn't save the recent files. $e");
+      return false;
     }
   }
 
+  /// Asks to keep access to [file], and returns whether it can still be read
+  /// later. Then [add] or [discard] it.
+  Future<bool> keepAccess(OpenedFile file) async {
+    try {
+      return file.uri != null && await _files.keepFile(file.uri!);
+    } on Exception catch (e) {
+      debugPrint("Couldn't keep access to ${file.name}. $e");
+      return false;
+    }
+  }
+
+  /// Gives up the access to [file] again, unless it's in the list.
+  void discard(OpenedFile file) {
+    if (file.uri case final uri? when !list().any((recent) => recent.uri == uri)) _giveUp(uri);
+  }
+
   /// Puts [file], which was read successfully, at the top of the list. If it
-  /// was there already, it keeps its reading position.
-  RecentFile add(OpenedFile file, {String? title}) {
+  /// was there already, it keeps its reading position. A copy is kept too,
+  /// unless it's [reopenable].
+  RecentFile add(OpenedFile file, {String? title, bool reopenable = false}) {
     final bytes = file.bytes!;
     final hash = _hash(bytes);
     final files = list();
@@ -160,22 +181,24 @@ class RecentFiles {
     );
     final old = index < 0 ? null : files.removeAt(index);
     // Don't trade a link that keeps working for one that doesn't.
-    final keepLink = old != null && old.reopenable && !file.reopenable;
-    final reopenable = file.reopenable || keepLink;
+    final keepLink = old != null && old.reopenable && old.uri != file.uri && !reopenable;
     final now = DateTime.now();
     final recent = RecentFile(
       id: old?.id ?? now.microsecondsSinceEpoch.toRadixString(36),
       name: file.name,
       title: title,
       uri: keepLink ? old.uri : file.uri,
-      reopenable: reopenable,
+      reopenable: reopenable || keepLink,
       hash: hash,
       opened: now,
       copied: reopenable ? null : now,
       position: old?.position,
     );
     files.insert(0, recent);
-    _save(files.take(max).toList());
+    if (!_save(files.take(max).toList())) {
+      if (reopenable) discard(file);
+      return recent;
+    }
 
     if (reopenable) {
       _deleteCopy(recent.id);
@@ -188,10 +211,12 @@ class RecentFiles {
   }
 
   /// Puts [file] at the top of the list again. Returns it as it is there now.
+  /// If it was removed in the meantime, it stays that way: its copy is gone.
   RecentFile reopened(RecentFile file) {
     final files = list();
     final index = files.indexWhere((other) => other.id == file.id);
-    final current = index < 0 ? file : files.removeAt(index);
+    if (index < 0) return file;
+    final current = files.removeAt(index);
     final recent = current._with(opened: DateTime.now(), position: current.position);
     _save([recent, ...files]);
     return recent;
@@ -206,8 +231,7 @@ class RecentFiles {
   }
 
   void remove(RecentFile file) {
-    _save(list().where((other) => other.id != file.id).toList());
-    _forget(file);
+    if (_save(list().where((other) => other.id != file.id).toList())) _forget(file);
   }
 
   /// The copy of [file], or null if there is none.
@@ -226,9 +250,11 @@ class RecentFiles {
   }
 
   void _forgetLink(RecentFile file) {
-    if (file.uri case final uri? when file.reopenable) {
-      _files.forgetFile(uri).catchError((Object e) => debugPrint("Couldn't give up access to a file. $e"));
-    }
+    if (file.uri case final uri? when file.reopenable) _giveUp(uri);
+  }
+
+  void _giveUp(String uri) {
+    _files.forgetFile(uri).catchError((Object e) => debugPrint("Couldn't give up access to a file. $e"));
   }
 
   void _writeCopy(String id, Uint8List bytes) => _queue(() async {
@@ -243,11 +269,14 @@ class RecentFiles {
       });
 
   /// Deletes copies that aren't in the list. There are some if the app was
-  /// stopped while it was writing or deleting one.
+  /// stopped while it was writing or deleting one. Not recent ones, which the
+  /// other running app may be adding right now.
   void _deleteStrayCopies() => _queue(() async {
         final known = {_index.path, for (final file in list()) _copy(file.id).path};
+        final anHourAgo = DateTime.now().subtract(const Duration(hours: 1));
         await for (final file in _folder.list()) {
-          if (file is File && !known.contains(file.path)) await file.delete();
+          if (file is! File || known.contains(file.path)) continue;
+          if ((await file.lastModified()).isBefore(anHourAgo)) await file.delete();
         }
       });
 
