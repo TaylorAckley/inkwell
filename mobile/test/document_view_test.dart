@@ -205,6 +205,7 @@ void main() {
       mockAndroid(tester, initial: file('big.md', big));
       await tester.pumpWidget(InkwellViewerApp(files: FileChannel()));
       await tester.pump();
+      await fromAndroid(tester, 'fileLoading');
       await fromAndroid(tester, 'fileOpened', file('small.md', '# Small'));
       await tester.pumpAndSettle();
       expect(text('Small'), findsOneWidget);

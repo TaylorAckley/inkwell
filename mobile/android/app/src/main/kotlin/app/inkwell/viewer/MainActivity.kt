@@ -16,13 +16,13 @@ import kotlin.concurrent.thread
 /**
  * Hands Markdown files to the Dart side over the `app.inkwell.viewer/files`
  * channel: the file this activity was opened with ("Open with" or "Share"),
- * files opened while it's already running, and files picked from the system
- * picker.
+ * files opened while it's already running, files picked from the system
+ * picker, and files opened before.
  *
  * A file arrives as a map of `name` plus either `bytes` (decoded in Dart) or
  * `error` (`too_large` or `unreadable`), and `superseded` when a newer load
- * started first. Reading happens off the main thread: a OneDrive file may
- * have to download first.
+ * started first. Unless it's shared text it also has its `uri`. Reading
+ * happens off the main thread: a OneDrive file may have to download first.
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
@@ -41,6 +41,16 @@ class MainActivity : FlutterActivity() {
                         if (source == null) result.success(null) else load(source) { file -> result.success(file) }
                     }
                     "pickFile" -> pick(result)
+                    "openFile" -> {
+                        val source = call.arguments<String>()?.let { uri -> fileSource(Uri.parse(uri)) }
+                        if (source == null) result.success(null) else load(source) { file -> result.success(file) }
+                    }
+                    "keepFile" -> result.success(call.arguments<String>()?.let { uri -> keepAccess(Uri.parse(uri)) } ?: false)
+                    "forgetFile" -> {
+                        call.arguments<String>()?.let { uri -> releaseAccess(Uri.parse(uri)) }
+                        result.success(null)
+                    }
+                    "storageFolder" -> result.success(noBackupFilesDir.path)
                     else -> result.notImplemented()
                 }
             }
@@ -133,7 +143,7 @@ class MainActivity : FlutterActivity() {
         val id = ++latestLoad
         thread(name = "inkwell-read") {
             val file = when (source) {
-                is Source.File -> read(source.uri)
+                is Source.File -> read(source.uri) + ("uri" to source.uri.toString())
                 is Source.Text -> mapOf("name" to source.name, "bytes" to source.text.toByteArray(Charsets.UTF_8))
             }
             runOnUiThread { done(file + ("superseded" to (id != latestLoad))) }
@@ -159,6 +169,27 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             // SecurityException (permission gone), FileNotFoundException, IOException.
             mapOf("name" to name, "error" to "unreadable", "detail" to e.message)
+        }
+    }
+
+    /**
+     * Asks to keep read access to [uri] after a restart, and returns whether
+     * that worked. It does for picked files. Files opened from another app
+     * seldom allow it, and throw a SecurityException.
+     */
+    private fun keepAccess(uri: Uri): Boolean =
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            true
+        } catch (e: Exception) {
+            contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        }
+
+    private fun releaseAccess(uri: Uri) {
+        try {
+            contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            // There was none left to give up.
         }
     }
 

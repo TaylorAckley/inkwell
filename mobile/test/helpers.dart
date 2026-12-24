@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -10,19 +11,38 @@ const MethodChannel channel = MethodChannel(FileChannel.name);
 Map<String, Object?> file(String name, String text) => {'name': name, 'bytes': Uint8List.fromList(utf8.encode(text))};
 
 /// Answers the channel like MainActivity.kt: [initial] for initialFile,
-/// [picked] for pickFile.
-void mockAndroid(WidgetTester tester, {Object? initial, Object? picked}) {
+/// [picked] for pickFile, and [readable] for openFile, by link. Access to the
+/// links in [lasting] can be kept. Without a [storage] folder there are no
+/// recent files. Returns the calls it gets.
+List<MethodCall> mockAndroid(
+  WidgetTester tester, {
+  Object? initial,
+  Object? picked,
+  Map<String, Object?> readable = const {},
+  Set<String> lasting = const {},
+  FutureOr<String>? storage,
+}) {
+  final calls = <MethodCall>[];
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(channel, (call) async {
+    calls.add(call);
     switch (call.method) {
       case 'initialFile':
         return initial;
       case 'pickFile':
+        if (picked != null) await fromAndroid(tester, 'fileLoading');
         return picked;
+      case 'openFile':
+        return readable[call.arguments] ?? {'name': 'x', 'uri': call.arguments, 'error': 'unreadable'};
+      case 'keepFile':
+        return lasting.contains(call.arguments);
+      case 'storageFolder':
+        return await storage;
     }
     return null;
   });
   addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  return calls;
 }
 
 /// A message from MainActivity.kt to Dart, such as fileOpened.

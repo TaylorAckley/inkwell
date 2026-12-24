@@ -77,8 +77,18 @@ class TableSliceBlock extends DocumentBlock {
   final md.Element body;
 
   /// The header in it is a copy, because what links scroll to has a key that
-  /// belongs to the element. It's only made for the parts that are drawn.
-  late final md.Element table = md.Element('table', [...header.map(_copy), body]);
+  /// belongs to the element. It's only made for the parts that are drawn, and
+  /// only kept while they are.
+  md.Element get table {
+    var table = _table?.target;
+    if (table == null) {
+      table = md.Element('table', [...header.map(_copy), body]);
+      _table = WeakReference(table);
+    }
+    return table;
+  }
+
+  WeakReference<md.Element>? _table;
 }
 
 md.Node _copy(md.Node node) => node is md.Element
@@ -124,6 +134,42 @@ class Heading {
 
   /// Its text, without formatting.
   String get text => element.textContent;
+}
+
+/// A place in a document, as the block at the top of the screen. It's counted
+/// from the heading above it, so that it's still right after an edit elsewhere.
+class ReadingPosition {
+  const ReadingPosition({required this.block, this.heading, this.afterHeading = 0, required this.fraction});
+
+  /// The index of the block, for when the heading is gone.
+  final int block;
+
+  /// The slug of the last heading at or above it, and how many blocks it is
+  /// after that heading's.
+  final String? heading;
+  final int afterHeading;
+
+  /// How much of the block is above the top of the screen, from 0 to 1.
+  final double fraction;
+
+  Map<String, Object?> toJson() =>
+      {'block': block, 'heading': heading, 'afterHeading': afterHeading, 'fraction': fraction};
+
+  static ReadingPosition? fromJson(Object? json) => switch (json) {
+        {
+          'block': final int block,
+          'heading': final String? heading,
+          'afterHeading': final int afterHeading,
+          'fraction': final num fraction,
+        } =>
+          ReadingPosition(
+            block: block,
+            heading: heading,
+            afterHeading: afterHeading,
+            fraction: fraction.toDouble().clamp(0, 1),
+          ),
+        _ => null,
+      };
 }
 
 /// A parsed document.
@@ -185,6 +231,34 @@ class MarkdownDocument {
       footnoteRefs: footnoteRefs,
       isLong: markdown.length > 32 * 1024,
     );
+  }
+
+  /// The position with [fraction] of [block] above the top of the screen.
+  ReadingPosition positionAt(int block, double fraction) {
+    final index = headings.lastIndexWhere((heading) => heading.block <= block);
+    if (index < 0) return ReadingPosition(block: block, fraction: fraction);
+    final heading = headings[index];
+    return ReadingPosition(
+      block: block,
+      heading: heading.slug,
+      afterHeading: block - heading.block,
+      fraction: fraction,
+    );
+  }
+
+  /// The index of the block that [position] is in. The document may have
+  /// changed since. It must have blocks.
+  int blockAt(ReadingPosition position) {
+    var block = position.block;
+    var end = blocks.length;
+    final index = headings.indexWhere((heading) => heading.slug == position.heading);
+    if (index >= 0) {
+      final start = headings[index].block;
+      block = start + position.afterHeading;
+      // Not past its section, if that got shorter.
+      end = headings.skip(index).map((heading) => heading.block).firstWhere((next) => next > start, orElse: () => end);
+    }
+    return block.clamp(0, end - 1);
   }
 
   /// The document in a file's bytes. Throws [FormatException] for binary files.
