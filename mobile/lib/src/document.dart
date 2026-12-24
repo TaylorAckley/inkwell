@@ -127,8 +127,8 @@ class MarkdownDocument {
   /// The footnotes at the end of the document, as `li` elements by id (`fn-1`).
   final Map<String, md.Element> footnotes;
 
-  /// The index of the block with each footnote reference, by id (`fnref-1`).
-  final Map<String, int> footnoteRefs;
+  /// Each footnote reference, by id (`fnref-1`), and the index of its block.
+  final Map<String, ({md.Element element, int block})> footnoteRefs;
 
   /// Whether laying out all of it at once would be noticeably slow.
   final bool isLong;
@@ -140,13 +140,14 @@ class MarkdownDocument {
     ];
     final headings = <(md.Element, int)>[];
     final footnotes = <String, md.Element>{};
-    final footnoteRefs = <String, int>{};
+    final footnoteRefs = <String, ({md.Element element, int block})>{};
 
     void walk(md.Element element, int block) {
       if (headingTags.contains(element.tag)) headings.add((element, block));
       if (element.attributes['id'] case final id?) {
         if (element.tag == 'li') footnotes[id] = element;
-        if (element.tag == 'a') footnoteRefs[id] = block;
+        // The first one: the repeated header of a long table has it again.
+        if (element.tag == 'a') footnoteRefs[id] ??= (element: element, block: block);
       }
       for (final child in element.children ?? const <md.Node>[]) {
         if (child is md.Element) walk(child, block);
@@ -219,9 +220,16 @@ Iterable<DocumentBlock> _splitTable(md.Element table) sync* {
   }
   for (var i = 0; i < rows.length; i += _tableSlice) {
     final slice = md.Element('tbody', rows.sublist(i, math.min(i + _tableSlice, rows.length)));
-    yield ElementBlock(md.Element('table', [...parts.take(parts.length - 1), slice]));
+    final header = parts.take(parts.length - 1);
+    yield ElementBlock(md.Element('table', [...i == 0 ? header : header.map(_copy), slice]));
   }
 }
+
+/// A copy of [node], for drawing it a second time: what links scroll to has
+/// a key that belongs to the element.
+md.Node _copy(md.Node node) => node is md.Element
+    ? (md.Element(node.tag, node.children?.map(_copy).toList())..attributes.addAll(node.attributes))
+    : node;
 
 Iterable<DocumentBlock> _splitCode(md.Element pre) sync* {
   final text = pre.textContent.replaceFirst(RegExp(r'\n$'), '');
@@ -237,8 +245,12 @@ Iterable<DocumentBlock> _splitCode(md.Element pre) sync* {
     // Slices are highlighted separately, so end at a blank line if there's
     // one near: it's less likely to be inside a comment or a string.
     if (end < lines.length) {
-      final blank = lines.lastIndexWhere((line) => line.trim().isEmpty, end - 1);
-      if (blank > start + _codeSlice * 3 ~/ 4) end = blank + 1;
+      for (var i = end - 1; i > start + _codeSlice * 3 ~/ 4; i--) {
+        if (lines[i].trim().isEmpty) {
+          end = i + 1;
+          break;
+        }
+      }
     }
     slices.add(lines.sublist(start, end).join('\n'));
     start = end;

@@ -38,15 +38,12 @@ class BlockContext {
   };
 }
 
-/// Keys for what links scroll to: headings, and footnote references by id
-/// (`fnref-1`), so the note can link back.
+/// Keys for what links scroll to: headings, and footnote references, so the
+/// note can link back.
 class Anchors {
-  final Map<md.Element, GlobalKey> _headings = Map.identity();
-  final Map<String, GlobalKey> _footnoteRefs = {};
+  final Map<md.Element, GlobalKey> _keys = Map.identity();
 
-  GlobalKey heading(md.Element element) => _headings[element] ??= GlobalKey();
-
-  GlobalKey footnoteRef(String id) => _footnoteRefs[id] ??= GlobalKey(debugLabel: id);
+  GlobalKey of(md.Element element) => _keys[element] ??= GlobalKey();
 }
 
 /// One element of a document in the desktop preview's style, with
@@ -151,7 +148,7 @@ class _HeadingBuilder extends MarkdownElementBuilder {
   ) {
     final underline = element.tag == 'h1' || element.tag == 'h2';
     return Container(
-      key: anchors.heading(element),
+      key: anchors.of(element),
       margin: const EdgeInsets.only(top: 10),
       padding: underline ? const EdgeInsets.only(bottom: 6) : EdgeInsets.zero,
       decoration: underline ? BoxDecoration(border: Border(bottom: BorderSide(color: palette.border))) : null,
@@ -405,9 +402,9 @@ class _ScriptBuilder extends MarkdownElementBuilder {
   ) {
     final style = body.merge(parentStyle);
     final Widget child;
-    if (element.children case [md.Element(tag: 'a', attributes: {'id': final id, 'href': final href})]) {
+    if (element.children case [md.Element(tag: 'a', attributes: {'id': _, 'href': final href}) && final link]) {
       child = Semantics(
-        key: anchors.footnoteRef(id),
+        key: anchors.of(link),
         link: true,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,

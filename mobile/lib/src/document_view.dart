@@ -39,6 +39,9 @@ class DocumentViewState extends State<DocumentView> {
   /// How far each long code block is scrolled sideways.
   final Map<LongCode, ValueNotifier<double>> _codeScroll = Map.identity();
 
+  /// The line breaks after the last block copied so far.
+  String _lineBreaks = '';
+
   late BlockContext _block;
   int _center = 0;
 
@@ -72,7 +75,7 @@ class DocumentViewState extends State<DocumentView> {
   /// Scrolls to the heading at [index] in the document's headings.
   Future<void> scrollToHeading(int index) {
     final heading = widget.document.headings[index];
-    return _scrollTo(heading.block, _anchors.heading(heading.element));
+    return _scrollTo(heading.block, _anchors.of(heading.element));
   }
 
   /// Scrolls to what a `#fragment` link points at, if there is such a thing.
@@ -83,8 +86,8 @@ class DocumentViewState extends State<DocumentView> {
     if (index < 0) index = headings.indexWhere((heading) => heading.slug == slug.toLowerCase());
     if (index >= 0) {
       await scrollToHeading(index);
-    } else if (footnoteRefs[fragment] case final block?) {
-      await _scrollTo(block, _anchors.footnoteRef(fragment));
+    } else if (footnoteRefs[fragment] case (:final element, :final block)?) {
+      await _scrollTo(block, _anchors.of(element));
     }
   }
 
@@ -98,7 +101,7 @@ class DocumentViewState extends State<DocumentView> {
     if (onTop == null) return -1;
     return headings.lastIndexWhere((heading) {
       if (heading.block != onTop.index) return heading.block < onTop.index;
-      final box = _anchors.heading(heading.element).currentContext?.findRenderObject();
+      final box = _anchors.of(heading.element).currentContext?.findRenderObject();
       return box is RenderBox && _topOf(box) <= top;
     });
   }
@@ -173,13 +176,16 @@ class DocumentViewState extends State<DocumentView> {
   Widget _buildBlock(int index) {
     final block = widget.document.blocks[index];
     final spaceAbove = index == 0 ? 0.0 : _block.styles.blockSpacing!;
-    final joinsNext = block is CodeSliceBlock && !block.isLast;
+    final lineBreaks = block is CodeSliceBlock && !block.isLast ? '\n' : '\n\n';
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
         child: _CopiedText(
-          change: joinsNext ? (text) => '$text\n' : (text) => '$text\n\n',
+          change: (text) {
+            _lineBreaks = lineBreaks;
+            return '$text$lineBreaks';
+          },
           child: switch (block) {
             ElementBlock(:final element) => MarkdownElementView(element, block: _block, spaceAbove: spaceAbove),
             CodeSliceBlock(:final code, :final isFirst) => CodeSliceView(
@@ -198,9 +204,9 @@ class DocumentViewState extends State<DocumentView> {
   Widget build(BuildContext context) {
     final blocks = widget.document.blocks.length;
     return SelectionArea(
-      // Without the line breaks after the last block.
       child: _CopiedText(
-        change: (text) => text.trimRight(),
+        // The blocks have all been copied by now. Nothing follows the last one.
+        change: (text) => text.substring(0, text.length - _lineBreaks.length),
         child: Scrollbar(
           controller: _scroll,
           child: CustomScrollView(
@@ -269,6 +275,7 @@ class _CopiedTextDelegate extends StaticSelectionContainerDelegate {
   @override
   SelectedContent? getSelectedContent() {
     final content = super.getSelectedContent();
-    return content == null ? null : SelectedContent(plainText: change(content.plainText));
+    if (content == null || content.plainText.isEmpty) return content;
+    return SelectedContent(plainText: change(content.plainText));
   }
 }

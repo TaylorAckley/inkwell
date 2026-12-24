@@ -123,6 +123,17 @@ void main() {
       expect(copied, endsWith('Words to fill up section 59.'));
     });
 
+    testWidgets('keeps spaces at the end', (tester) async {
+      await open(tester, '```\nx  \n```');
+      expect(await copyAll(tester), 'x  ');
+    });
+
+    testWidgets('keeps a line break at the end of a part of long code', (tester) async {
+      final code = [for (var i = 0; i < 180; i++) i == 99 ? '' : 'line $i'].join('\n');
+      await open(tester, '```\n$code\n```');
+      expect(await copyAll(tester), code);
+    });
+
     testWidgets('gets only what was selected', (tester) async {
       await open(tester, 'First words here.\n\nSecond words here.\n\nThird.');
       final copied = mockClipboard(tester);
@@ -199,6 +210,21 @@ void main() {
     });
   });
 
+  testWidgets('a footnote in the header of a long table works in every copy of it', (tester) async {
+    final rows = [for (var i = 0; i < 120; i++) '| row $i |'].join('\n');
+    final document = '| Name[^a] |\n| - |\n$rows\n\n[^a]: The note';
+    expect(MarkdownDocument.parse(document).footnoteRefs['fnref-a']!.block, 0);
+
+    tester.view.physicalSize = const Size(1200, 24000);
+    addTearDown(tester.view.resetPhysicalSize);
+    await open(tester, document);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(Table), findsNWidgets(3));
+    await tester.tap(find.descendant(of: find.byType(Table).last, matching: text('1')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.textContaining('The note', findRichText: true)), findsOneWidget);
+  });
+
   testWidgets('a long code block scrolls sideways as one and copies whole', (tester) async {
     final copied = mockClipboard(tester);
     tester.view.physicalSize = const Size(1200, 9000);
@@ -256,7 +282,7 @@ void main() {
       final document = MarkdownDocument.parse('<div>\n<h1>A</h1>\n<h2>B</h2>\n</div>\n\nx[^1]\n\n[^1]: Note');
       expect([for (final block in document.blocks) (block as ElementBlock).element.tag], ['h1', 'h2', 'p', 'ol']);
       expect([for (final heading in document.headings) heading.block], [0, 1]);
-      expect(document.footnoteRefs, {'fnref-1': 2});
+      expect(document.footnoteRefs['fnref-1']!.block, 2);
       expect(document.footnotes.keys, ['fn-1']);
     });
   });
@@ -265,6 +291,7 @@ void main() {
     // Each took over ten seconds when time grew with the square of the length.
     final watch = Stopwatch()..start();
     MarkdownDocument.parse([for (var i = 0; i < 6000; i++) '$i INFO user_id=$i [ok] *x_y_z* path=/api/v1/items'].join('\n'));
+    MarkdownDocument.parse('```\n${'x\n' * 300000}```');
     highlightCode('{"id": 1, "ok": true},\n' * 4000, 'json', const TextStyle(), const {});
     expect(watch.elapsed, lessThan(const Duration(seconds: 6)));
   });
