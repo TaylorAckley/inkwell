@@ -17,21 +17,21 @@
     "@codemirror/language-data": "^6.5.0",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.4.0",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.3",
     "@lezer/highlight": "^1.2.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "highlight.js": "^11.10.0",
+    "highlight.js": "^11.13.0",
     "katex": "^0.19.1",
     "mermaid": "^12.4.1",
     "turndown": "^7.2.5"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/turndown": "^5.0.6",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }
