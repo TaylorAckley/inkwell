@@ -280,10 +280,11 @@ void main() {
     test('long tables, each with the header', () {
       String table(int rows) => '| Name |\n| - |\n${[for (var i = 0; i < rows; i++) '| row $i |'].join('\n')}';
       expect(blocks(table(60)), hasLength(1));
-      final slices = blocks(table(120));
-      expect(slices, hasLength(3));
-      expect(slices.every((slice) => slice.element.textContent.startsWith('Name')), isTrue);
-      expect(slices.last.element.textContent, endsWith('row 119'));
+      final [first, ...others] = MarkdownDocument.parse(table(120)).blocks;
+      expect(others, hasLength(2));
+      final tables = [(first as ElementBlock).element, for (final other in others) (other as TableSliceBlock).table];
+      expect(tables.every((table) => table.textContent.startsWith('Name')), isTrue);
+      expect(tables.last.textContent, endsWith('row 119'));
     });
 
     test('long code, at a blank line if there is one near', () {
@@ -309,6 +310,7 @@ void main() {
     final watch = Stopwatch()..start();
     MarkdownDocument.parse([for (var i = 0; i < 6000; i++) '$i INFO user_id=$i [ok] *x_y_z* path=/api/v1/items'].join('\n'));
     MarkdownDocument.parse('```\n${'x\n' * 300000}```');
+    MarkdownDocument.parse('| ${'*w* ' * 5000}|\n| - |\n${'| x |\n' * 20000}');
     highlightCode('{"id": 1, "ok": true},\n' * 4000, 'json', const TextStyle(), const {});
     expect(watch.elapsed, lessThan(const Duration(seconds: 6)));
   });

@@ -189,7 +189,8 @@ class DocumentViewState extends State<DocumentView> {
             return '$text$lineBreaks';
           },
           child: switch (block) {
-            ElementBlock(:final element) => MarkdownElementView(element, block: _block, spaceAbove: spaceAbove),
+            ElementBlock(:final element) || TableSliceBlock(table: final element) =>
+              MarkdownElementView(element, block: _block, spaceAbove: spaceAbove),
             CodeSliceBlock(:final code, :final isFirst) => CodeSliceView(
                 block,
                 block: _block,

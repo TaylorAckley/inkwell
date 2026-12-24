@@ -68,6 +68,23 @@ class ElementBlock extends DocumentBlock {
   final md.Element element;
 }
 
+/// A further part of a long table, with the [header] again, so it's also in
+/// view further down.
+class TableSliceBlock extends DocumentBlock {
+  TableSliceBlock(this.header, this.body);
+
+  final List<md.Element> header;
+  final md.Element body;
+
+  /// The header in it is a copy, because what links scroll to has a key that
+  /// belongs to the element. It's only made for the parts that are drawn.
+  late final md.Element table = md.Element('table', [...header.map(_copy), body]);
+}
+
+md.Node _copy(md.Node node) => node is md.Element
+    ? (md.Element(node.tag, node.children?.map(_copy).toList())..attributes.addAll(node.attributes))
+    : node;
+
 /// Slice [index] of a long code block.
 class CodeSliceBlock extends DocumentBlock {
   const CodeSliceBlock(this.code, this.index);
@@ -146,8 +163,7 @@ class MarkdownDocument {
       if (headingTags.contains(element.tag)) headings.add((element, block));
       if (element.attributes['id'] case final id?) {
         if (element.tag == 'li') footnotes[id] = element;
-        // The first one: the repeated header of a long table has it again.
-        if (element.tag == 'a') footnoteRefs[id] ??= (element: element, block: block);
+        if (element.tag == 'a') footnoteRefs[id] = (element: element, block: block);
       }
       for (final child in element.children ?? const <md.Node>[]) {
         if (child is md.Element) walk(child, block);
@@ -156,6 +172,7 @@ class MarkdownDocument {
 
     for (final (index, block) in blocks.indexed) {
       if (block is ElementBlock) walk(block.element, index);
+      if (block is TableSliceBlock) walk(block.body, index);
     }
     final slugs = headingSlugs(headings.map((heading) => heading.$1.textContent));
     return MarkdownDocument(
@@ -208,8 +225,7 @@ Iterable<DocumentBlock> _split(md.Element element) sync* {
   }
 }
 
-/// A long table as several, each with the header, so it's also in view
-/// further down.
+/// A long table as several.
 Iterable<DocumentBlock> _splitTable(md.Element table) sync* {
   final parts = table.children!.cast<md.Element>();
   final rows = parts.last.children ?? const <md.Node>[];
@@ -218,18 +234,12 @@ Iterable<DocumentBlock> _splitTable(md.Element table) sync* {
     yield ElementBlock(table);
     return;
   }
+  final header = parts.sublist(0, parts.length - 1);
   for (var i = 0; i < rows.length; i += _tableSlice) {
-    final slice = md.Element('tbody', rows.sublist(i, math.min(i + _tableSlice, rows.length)));
-    final header = parts.take(parts.length - 1);
-    yield ElementBlock(md.Element('table', [...i == 0 ? header : header.map(_copy), slice]));
+    final body = md.Element('tbody', rows.sublist(i, math.min(i + _tableSlice, rows.length)));
+    yield i == 0 ? ElementBlock(md.Element('table', [...header, body])) : TableSliceBlock(header, body);
   }
 }
-
-/// A copy of [node], for drawing it a second time: what links scroll to has
-/// a key that belongs to the element.
-md.Node _copy(md.Node node) => node is md.Element
-    ? (md.Element(node.tag, node.children?.map(_copy).toList())..attributes.addAll(node.attributes))
-    : node;
 
 Iterable<DocumentBlock> _splitCode(md.Element pre) sync* {
   final text = pre.textContent.replaceFirst(RegExp(r'\n$'), '');
