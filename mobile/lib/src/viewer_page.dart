@@ -2,12 +2,14 @@
 // whose ThemeData differs from material_ui's. Move to material_ui once they do.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'anchors.dart';
 import 'document.dart';
 import 'file_channel.dart';
 import 'markdown_view.dart';
+import 'sheets.dart';
 import 'syntax.dart';
 
 /// The one screen: the open document, or a prompt to open one.
@@ -26,6 +28,7 @@ class _ViewerPageState extends State<ViewerPage> {
   String? _name;
   String? _markdown;
   String? _error;
+  DocumentParts? _parts;
   HeadingAnchors? _anchors;
 
   @override
@@ -71,8 +74,10 @@ class _ViewerPageState extends State<ViewerPage> {
   void _show(OpenedFile file) {
     // A slow load (a OneDrive download, say) that finished after a newer one.
     if (file.superseded) return;
+    // An outline or footnote sheet belongs to the document being replaced.
+    Navigator.of(context).popUntil((route) => route.isFirst);
     String? markdown;
-    HeadingAnchors? anchors;
+    DocumentParts? parts;
     String? error;
     final bytes = file.bytes;
     if (file.error == 'too_large') {
@@ -82,7 +87,7 @@ class _ViewerPageState extends State<ViewerPage> {
     } else {
       try {
         markdown = markdownFromBytes(bytes);
-        anchors = HeadingAnchors(headingTexts(markdown));
+        parts = DocumentParts.of(markdown);
       } on FormatException catch (e) {
         markdown = null;
         error = '${file.name}: ${e.message}';
@@ -92,7 +97,8 @@ class _ViewerPageState extends State<ViewerPage> {
       _loading = false;
       _name = file.name;
       _markdown = markdown;
-      _anchors = anchors;
+      _parts = parts;
+      _anchors = parts == null ? null : HeadingAnchors(parts.headings.map((heading) => heading.text));
       _error = error;
     });
     if (markdown != null && _scroll.hasClients) _scroll.jumpTo(0);
@@ -109,9 +115,13 @@ class _ViewerPageState extends State<ViewerPage> {
   Future<void> _onTapLink(String text, String? href, String title) async {
     if (href == null || href.isEmpty) return;
     if (href.startsWith('#')) {
-      final target = _anchors?.contextFor(href.substring(1));
-      if (target != null) {
-        await Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      final fragment = href.substring(1);
+      final footnotes = _parts?.footnotes;
+      final footnote = footnotes?[fragment] ?? footnotes?[decodeFragment(fragment)];
+      if (footnote != null) {
+        await showFootnote(context, label: text, footnote: footnote, onTapLink: _onTapLink);
+      } else {
+        await _scrollTo(_anchors?.contextFor(fragment));
       }
       return;
     }
@@ -129,12 +139,44 @@ class _ViewerPageState extends State<ViewerPage> {
     if (!opened && mounted) _snack("Couldn't open $href");
   }
 
+  Future<void> _scrollTo(BuildContext? target) async {
+    if (target == null) return;
+    await Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  Future<void> _openOutline() async {
+    final anchors = _anchors!;
+    final index = await showOutline(context, headings: _parts!.headings, current: _currentHeading());
+    // Another file may have opened while the outline was up.
+    if (index != null && mounted && anchors == _anchors) await _scrollTo(anchors.contextAt(index));
+  }
+
+  /// The heading of the section at the top of the screen, or -1 above the first.
+  int _currentHeading() {
+    // Where scrolling to a heading lands is rounded, so allow a little.
+    final top = _scroll.offset + 8;
+    var current = -1;
+    for (var i = 0; i < _parts!.headings.length; i++) {
+      final heading = _anchors!.contextAt(i)?.findRenderObject();
+      if (heading == null) continue;
+      if (RenderAbstractViewport.of(heading).getOffsetToReveal(heading, 0).offset > top) break;
+      current = i;
+    }
+    return current;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(_name ?? 'Inkwell', overflow: TextOverflow.ellipsis),
         actions: [
+          if (_parts?.headings.isNotEmpty ?? false)
+            IconButton(
+              onPressed: _loading ? null : _openOutline,
+              tooltip: 'Outline',
+              icon: const Icon(Icons.toc),
+            ),
           IconButton(
             onPressed: _loading ? null : _pick,
             tooltip: 'Open file',

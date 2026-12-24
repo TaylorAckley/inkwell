@@ -19,7 +19,7 @@ String slugify(String text) {
 /// Repeated headings get `-1`, `-2`, … like on the desktop.
 ///
 /// The slugs are worked out up front from the document's heading texts (see
-/// `headingTexts` in syntax.dart). The renderer then asks for one key per
+/// `DocumentParts` in syntax.dart). The renderer then asks for one key per
 /// heading with [register], in document order. flutter_markdown_plus reparses
 /// on theme and stylesheet changes, so [register] cycles: every pass over the
 /// document gets the same key for the same heading.
@@ -45,6 +45,7 @@ class HeadingAnchors {
 
   final Map<String, GlobalKey> _keys = {};
   final List<GlobalKey> _order = [];
+  final Map<String, GlobalKey> _footnoteRefs = {};
   int _next = 0;
 
   /// The slugs, in document order.
@@ -58,15 +59,26 @@ class HeadingAnchors {
     return key;
   }
 
-  /// The on-screen heading for a link fragment (without the `#`), if any.
+  /// The key for a footnote reference (`fnref-1`), so the note can link back.
+  GlobalKey footnoteRef(String id) => _footnoteRefs[id] ??= GlobalKey(debugLabel: id);
+
+  /// The rendered heading at [index] in document order, if any.
+  BuildContext? contextAt(int index) => _order[index].currentContext;
+
+  /// The rendered heading or footnote reference for a link fragment (without
+  /// the `#`), if any.
   BuildContext? contextFor(String fragment) {
-    String slug;
-    try {
-      slug = Uri.decodeComponent(fragment);
-    } catch (_) {
-      // Malformed %-escapes: look the fragment up as written.
-      slug = fragment;
-    }
-    return _keys[slug]?.currentContext ?? _keys[slug.toLowerCase()]?.currentContext;
+    final slug = decodeFragment(fragment);
+    final key = _keys[slug] ?? _keys[slug.toLowerCase()] ?? _footnoteRefs[fragment];
+    return key?.currentContext;
+  }
+}
+
+/// [fragment] without %-escapes, or as written when they're malformed.
+String decodeFragment(String fragment) {
+  try {
+    return Uri.decodeComponent(fragment);
+  } catch (_) {
+    return fragment;
   }
 }

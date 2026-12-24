@@ -14,6 +14,8 @@ dependencies:
     sdk: flutter
   flutter_markdown_plus: ^1.0.12
   flutter_math_fork: ^0.7.4
+  flutter_svg: ^2.6.0
+  html: ^0.15.8
   markdown: ^7.3.1
   re_highlight: ^0.0.3
   url_launcher: ^6.3.3

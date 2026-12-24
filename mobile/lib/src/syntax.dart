@@ -2,18 +2,20 @@ import 'dart:convert';
 
 import 'package:markdown/markdown.dart' as md;
 
+import 'html.dart';
+
 /// GitHub-flavoured Markdown plus what the desktop preview adds: `$math$`,
-/// `$$display math$$` and `$$` blocks. HTML comments are hidden and `<br>`
-/// breaks the line; other raw HTML shows as written.
+/// `$$display math$$`, `$$` blocks and raw HTML (see html.dart).
 final md.ExtensionSet inkwellExtensions = md.ExtensionSet(
   [
     const HtmlCommentBlockSyntax(),
     const LineBreakBlockSyntax(),
     const MathBlockSyntax(),
+    const HtmlBlockSyntax(),
     ...md.ExtensionSet.gitHubFlavored.blockSyntaxes,
   ],
   [
-    HtmlTweaksSyntax(),
+    HtmlInlineSyntax(),
     MathInlineSyntax(),
     ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
   ],
@@ -25,23 +27,44 @@ List<md.Node> parseMarkdown(String markdown) =>
 
 const Set<String> headingTags = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
 
-/// The text of every heading in [markdown], in document order: the same
-/// headings, with the same text, that the renderer draws.
-List<String> headingTexts(String markdown) {
-  final texts = <String>[];
-  void walk(List<md.Node> nodes) {
-    for (final node in nodes) {
-      if (node is! md.Element) continue;
-      if (headingTags.contains(node.tag)) {
-        texts.add(node.textContent);
-      } else if (node.children case final children?) {
-        walk(children);
+/// A heading: its [level], 1 to 6, and its text without formatting.
+class Heading {
+  const Heading(this.level, this.text);
+
+  final int level;
+  final String text;
+}
+
+/// What the viewer needs to know about a document besides its text.
+class DocumentParts {
+  const DocumentParts({required this.headings, required this.footnotes});
+
+  /// Every heading in document order: the same headings, with the same text,
+  /// that the renderer draws.
+  final List<Heading> headings;
+
+  /// The footnotes at the end of the document, as `li` elements by id (`fn-1`).
+  final Map<String, md.Element> footnotes;
+
+  factory DocumentParts.of(String markdown) {
+    final headings = <Heading>[];
+    final footnotes = <String, md.Element>{};
+    void walk(List<md.Node> nodes) {
+      for (final node in nodes) {
+        if (node is! md.Element) continue;
+        if (headingTags.contains(node.tag)) {
+          headings.add(Heading(int.parse(node.tag.substring(1)), node.textContent));
+          continue;
+        }
+        final id = node.attributes['id'];
+        if (node.tag == 'li' && id != null) footnotes[id] = node;
+        if (node.children case final children?) walk(children);
       }
     }
-  }
 
-  walk(parseMarkdown(markdown));
-  return texts;
+    walk(parseMarkdown(markdown));
+    return DocumentParts(headings: headings, footnotes: footnotes);
+  }
 }
 
 /// `math` elements carry TeX; `display` is `"true"` for display math.
@@ -90,17 +113,6 @@ class MathInlineSyntax extends md.InlineSyntax {
   bool onMatch(md.InlineParser parser, Match match) {
     final display = match[1] != null;
     parser.addNode(_math(match[1] ?? match[2]!, display: display));
-    return true;
-  }
-}
-
-/// Drops `<!-- comments -->` and turns `<br>` into a line break.
-class HtmlTweaksSyntax extends md.InlineSyntax {
-  HtmlTweaksSyntax() : super(r'<!--[\s\S]*?-->|<br\s*/?>', startCharacter: 0x3C, caseSensitive: false);
-
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
-    if (!match[0]!.startsWith('<!--')) parser.addNode(md.Element.empty('br'));
     return true;
   }
 }

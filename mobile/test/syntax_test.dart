@@ -89,9 +89,10 @@ void main() {
     });
   });
 
-  test('headingTexts finds the headings the renderer draws', () {
+  test('DocumentParts finds the headings the renderer draws', () {
     const doc = '# One\n\n> ## Two *em*\n\n```\n# not a heading\n```\n\nThree\n=====\n\n- ### Four';
-    expect(headingTexts(doc), ['One', 'Two em', 'Three', 'Four']);
+    final headings = DocumentParts.of(doc).headings;
+    expect([for (final h in headings) (h.level, h.text)], [(1, 'One'), (2, 'Two em'), (1, 'Three'), (3, 'Four')]);
   });
 
   group('highlightCode', () {

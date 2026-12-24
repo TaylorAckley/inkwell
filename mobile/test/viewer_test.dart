@@ -1,6 +1,10 @@
 import 'dart:convert';
 
+// The same Material as the app, see lib/main.dart.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkwell_viewer/main.dart';
 import 'package:inkwell_viewer/src/file_channel.dart';
@@ -70,6 +74,16 @@ Future<void> fromAndroid(WidgetTester tester, String method, [Object? arguments]
   final message = const StandardMethodCodec().encodeMethodCall(MethodCall(method, arguments));
   await tester.binding.defaultBinaryMessenger.handlePlatformMessage(channel.name, message, (_) {});
 }
+
+/// Opens [markdown] in a fresh app.
+Future<void> open(WidgetTester tester, String markdown) async {
+  mockAndroid(tester, initial: file('notes.md', markdown));
+  await tester.pumpWidget(InkwellViewerApp(files: FileChannel()));
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+}
+
+final String filler = List.filled(80, 'Filler paragraph.').join('\n\n');
 
 Finder text(String value) => find.text(value, findRichText: true);
 
@@ -174,5 +188,121 @@ void main() {
 
     expect(text('Second'), findsOneWidget);
     expect(text('First'), findsNothing);
+  });
+
+  testWidgets('inline math stays in its sentence', (tester) async {
+    await open(tester, r'Before $x^2$ after.');
+    // One run of text, with the math as an object in it.
+    expect(find.textContaining(RegExp('^Before \uFFFC after\\.\$'), findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('math works in tables, headings and large text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(tester, '# Sum \$\\sum_i x_i\$\n\n| \$a\$ | b |\n| - | - |\n| 1 | \$\\frac{1}{2}\$ and H<sub>2</sub>O |');
+    expect(find.textContaining(r'\sum', findRichText: true), findsNothing);
+  });
+
+  testWidgets('headings and quotes span the page', (tester) async {
+    await open(tester, '# Hi\n\n> Quote\n\n${'word ' * 60}');
+    final page = tester.getSize(find.textContaining('word word', findRichText: true)).width;
+    final rule = find.ancestor(of: text('Hi'), matching: find.byType(DecoratedBox)).first;
+    final quote = find.ancestor(of: text('Quote'), matching: find.byType(DecoratedBox)).first;
+    expect(tester.getSize(rule).width, greaterThanOrEqualTo(page));
+    expect(tester.getSize(quote).width, greaterThanOrEqualTo(page));
+  });
+
+  testWidgets('links in headings work', (tester) async {
+    await open(tester, '# See [the end](#the-end)\n\n$filler\n\n## The End\n');
+    await tester.tapOnText(find.textRange.ofSubstring('the end'));
+    await tester.pumpAndSettle();
+    expect(text('The End').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a footnote opens over the page, and its links work', (tester) async {
+    await open(tester, 'Claim[^a].\n\n$filler\n\n## Proof\n\n$filler\n\n[^a]: Some *note*, see [proof](#proof).\n');
+    await tester.tap(text('1').hitTestable());
+    await tester.pumpAndSettle();
+    expect(text('Footnote 1'), findsOneWidget);
+    Finder inSheet(String value) =>
+        find.descendant(of: find.byType(BottomSheet), matching: find.textContaining(value, findRichText: true));
+    expect(inSheet('Some note, see proof.'), findsOneWidget);
+    expect(inSheet('↩'), findsNothing);
+    expect(text('Proof').hitTestable(), findsNothing);
+
+    await tester.tapOnText(find.textRange.ofSubstring('proof', descendentOf: find.byType(BottomSheet)));
+    await tester.pumpAndSettle();
+    expect(text('Footnote 1'), findsNothing);
+    expect(text('Proof').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets("a footnote's ↩ goes back to where it was used", (tester) async {
+    await open(tester, '$filler\n\nClaim[^a].\n\n$filler\n\n[^a]: Note.\n');
+    await tester.scrollUntilVisible(find.textContaining('↩', findRichText: true), 2000, maxScrolls: 20);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Claim', findRichText: true).hitTestable(), findsNothing);
+    await tester.tapOnText(find.textRange.ofSubstring('↩'));
+    await tester.pumpAndSettle();
+    expect(text('1').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('the outline lists the headings and jumps to one', (tester) async {
+    await open(tester, '# Top\n\n$filler\n\n## Middle `code`\n\n$filler\n\n## Last\n\n$filler');
+    await tester.tap(find.byTooltip('Outline'));
+    await tester.pumpAndSettle();
+    await tester.tap(text('Middle code').hitTestable());
+    await tester.pumpAndSettle();
+    expect(text('Middle code').hitTestable(), findsOneWidget);
+    expect(text('Last').hitTestable(), findsNothing);
+
+    // Opened again, it marks the section on screen.
+    await tester.tap(find.byTooltip('Outline'));
+    await tester.pumpAndSettle();
+    final selected = find.byWidgetPredicate((w) => w is Semantics && w.properties.selected == true && w.properties.button == true);
+    expect(find.descendant(of: selected, matching: text('Middle code')), findsOneWidget);
+  });
+
+  testWidgets('a file opened from another app closes the outline', (tester) async {
+    await open(tester, '# First');
+    await tester.tap(find.byTooltip('Outline'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+
+    await fromAndroid(tester, 'fileOpened', file('second.md', '# Second'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(text('Second'), findsOneWidget);
+  });
+
+  testWidgets('no outline button without headings', (tester) async {
+    await open(tester, 'Just text.');
+    expect(find.byTooltip('Outline'), findsNothing);
+  });
+
+  testWidgets('copies a code block', (tester) async {
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await open(tester, '```sh\nnpm install\nnpm run dev\n```');
+    await tester.tap(find.byTooltip('Copy code'));
+    await tester.pump();
+    expect(copied, 'npm install\nnpm run dev');
+    expect(find.byTooltip('Copied'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byTooltip('Copy code'), findsOneWidget);
+  });
+
+  testWidgets('shows raw HTML and SVG images', (tester) async {
+    final svg = base64.encode(utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"/>'));
+    await open(tester, '<div align="center">\n<img src="data:image/svg+xml;base64,$svg" width="48">\n<h1>Logo</h1>\n</div>');
+    expect(text('Logo'), findsOneWidget);
+    expect(find.byType(SvgPicture), findsOneWidget);
+    expect(tester.getSize(find.byType(SvgPicture)).width, 48);
+    expect(find.byTooltip('Outline'), findsOneWidget);
   });
 }

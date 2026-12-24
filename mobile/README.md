@@ -5,16 +5,19 @@ A Markdown viewer for Android, written in Flutter. It doesn't edit or browse fol
 ## What it does
 
 - **Opening files:** Inkwell appears under "Open with" for Markdown files from OneDrive, Files, email attachments and other apps, and as a "Share" target. Started from the home screen, it offers the system file picker.
-- **Rendering:** GitHub-flavoured Markdown (tables, task lists, strikethrough, autolinks, footnotes), code blocks with syntax highlighting, `$inline$`, `$$display$$`, `$$` blocks and ```` ```math ```` blocks. YAML front matter and HTML comments are hidden, and `<br>` breaks the line.
+- **Rendering:** GitHub-flavoured Markdown (tables, task lists, strikethrough, autolinks, footnotes), code blocks with syntax highlighting, `$inline$`, `$$display$$`, `$$` blocks and ```` ```math ```` blocks. YAML front matter and HTML comments are hidden.
+- **Raw HTML:** headings, links, images, lists, tables, `<details>`, `<kbd>`, `<sub>` and similar tags show like their Markdown equivalents. Other tags are dropped and their text kept.
+- **Finding your way:** the outline button lists the headings and marks the section you're in. Tapping a footnote number shows the note without leaving the page.
+- **Copying:** text can be selected, and each code block has a copy button.
 - **Look:** the desktop preview's colours and type, light or dark to match the phone.
-- **Links:** web and email links open in their apps, and `#heading` links scroll to the heading. Text can be selected and copied.
+- **Links:** web and email links open in their apps, and `#heading` links scroll to the heading.
 - **Limits:** files up to 5 MB, as UTF-8 or UTF-16 with a byte-order mark.
 
 Not supported:
 
-- Images stored next to the file. Android only lets an app read the one file it was given. Web images and `data:` images work.
+- Images stored next to the file. Android only lets an app read the one file it was given. Web images and `data:` images work, SVG included.
 - Mermaid diagrams, which show as code.
-- Raw HTML other than comments and `<br>`, which shows as written.
+- HTML alignment (`align="center"`), and collapsing `<details>`, which always show open.
 
 Because apps often label `.md` files `text/plain`, Inkwell also shows up under "Open with" for plain text files.
 
@@ -24,8 +27,12 @@ Because apps often label `.md` files `text/plain`, Inkwell also shows up under "
 | --- | --- |
 | `lib/main.dart` | App setup |
 | `lib/src/viewer_page.dart` | The screen: opening files, link handling, empty and error states |
-| `lib/src/markdown_view.dart` | Rendering: headings, code highlighting, math, images |
-| `lib/src/syntax.dart` | Math and HTML-comment syntax added to GitHub-flavoured Markdown |
+| `lib/src/sheets.dart` | The outline and footnote sheets |
+| `lib/src/markdown_view.dart` | Rendering: headings, code blocks, math, footnote references |
+| `lib/src/inline_text.dart` | Inline formatting and math for headings and footnotes |
+| `lib/src/images.dart` | Web, `data:` and SVG images |
+| `lib/src/syntax.dart` | Math and HTML-comment syntax added to GitHub-flavoured Markdown, and a document's headings and footnotes |
+| `lib/src/html.dart` | Raw HTML as Markdown elements |
 | `lib/src/theme.dart` | The desktop palette and type |
 | `lib/src/document.dart` | Decoding bytes, stripping front matter |
 | `lib/src/anchors.dart` | Heading slugs for `#links` |
