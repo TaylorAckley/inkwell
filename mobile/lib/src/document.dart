@@ -77,8 +77,18 @@ class TableSliceBlock extends DocumentBlock {
   final md.Element body;
 
   /// The header in it is a copy, because what links scroll to has a key that
-  /// belongs to the element. It's only made for the parts that are drawn.
-  late final md.Element table = md.Element('table', [...header.map(_copy), body]);
+  /// belongs to the element. It's only made for the parts that are drawn, and
+  /// only kept while they are.
+  md.Element get table {
+    var table = _table?.target;
+    if (table == null) {
+      table = md.Element('table', [...header.map(_copy), body]);
+      _table = WeakReference(table);
+    }
+    return table;
+  }
+
+  WeakReference<md.Element>? _table;
 }
 
 md.Node _copy(md.Node node) => node is md.Element

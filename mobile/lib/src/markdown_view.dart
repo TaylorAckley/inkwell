@@ -39,9 +39,9 @@ class BlockContext {
 }
 
 /// Keys for what links scroll to: headings, and footnote references, so the
-/// note can link back.
+/// note can link back. A key is only kept as long as its element.
 class Anchors {
-  final Map<md.Element, GlobalKey> _keys = Map.identity();
+  final Expando<GlobalKey> _keys = Expando();
 
   GlobalKey of(md.Element element) => _keys[element] ??= GlobalKey();
 }
