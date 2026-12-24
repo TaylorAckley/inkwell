@@ -216,6 +216,19 @@ void main() {
       expect(copies(), ['C', 'Not in the list yet']);
       expect(File('${folder.path}/b.md.new').existsSync(), isTrue);
     });
+
+    testWidgets('leaves a copy alone that took very long to write', (tester) async {
+      final (files, _) = await openList(tester);
+      late RecentFile mail;
+      await tester.runAsync(() => files.readCopy(mail = files.add(opened('mail.md', 'Mail', uri: 'content://mail'))));
+      // As it was before the copy got its name.
+      final copy = File('${storage.path}/recent/${mail.id}.md');
+      final half = copy.renameSync('${copy.path}.new')
+        ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
+      final (other, _) = await openList(tester);
+      await tester.runAsync(() => other.readCopy(mail));
+      expect(half.existsSync(), isTrue);
+    });
   });
 
   group('a reading position', () {

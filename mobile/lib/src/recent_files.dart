@@ -269,10 +269,12 @@ class RecentFiles {
       });
 
   /// Deletes copies that aren't in the list. There are some if the app was
-  /// stopped while it was writing or deleting one. Not recent ones, which the
-  /// other running app may be adding right now.
+  /// stopped while it was writing or deleting one. Not recent ones: the other
+  /// running app may have added them since the list was read.
   void _deleteStrayCopies() => _queue(() async {
-        final known = {_index.path, for (final file in list()) _copy(file.id).path};
+        final listed = [_index.path, for (final file in list()) _copy(file.id).path];
+        // A file is listed before its copy is written, however long that takes.
+        final known = {for (final path in listed) ...[path, '$path.new']};
         final anHourAgo = DateTime.now().subtract(const Duration(hours: 1));
         await for (final file in _folder.list()) {
           if (file is! File || known.contains(file.path)) continue;
