@@ -21,6 +21,8 @@ env:
 jobs:
   publish:
     name: Submit to winget-pkgs
+    # Android releases (mobile-v*) aren't for winget.
+    if: ${{ !startsWith(github.event.release.tag_name, 'mobile-') }}
     runs-on: windows-latest
     defaults:
       run:
