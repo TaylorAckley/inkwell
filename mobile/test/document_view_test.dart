@@ -94,6 +94,23 @@ void main() {
       expect(end, closeTo(screen - 48, 1));
     });
 
+    testWidgets('does not overshoot a short last section after a tall block', (tester) async {
+      final list = [for (var i = 0; i < 20; i++) '- Item $i ${'and more ' * 30}'].join('\n');
+      await open(tester, '${long(100)}\n\n$list\n\n## Last\n\nThe end.\n\nReally.');
+      var done = false;
+      view(tester).scrollToFragment('last').whenComplete(() => done = true);
+      while (!done) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      // It's there right away, without sliding back from past the end.
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(text('Last').hitTestable(), findsOneWidget);
+      final top = tester.getTopLeft(text('Last')).dy;
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(text('Last')).dy, top);
+      expect(position(tester).pixels, position(tester).maxScrollExtent);
+    });
+
     testWidgets("a footnote's ↩ finds its way back", (tester) async {
       await open(tester, 'Claim[^a].\n\n${long(200)}\n\n[^a]: Note.\n');
       await settle(tester, view(tester).scrollToHeading(199));

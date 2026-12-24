@@ -142,7 +142,9 @@ class DocumentViewState extends State<DocumentView> {
     if (blocks.last.index != widget.document.blocks.length - 1 || end >= height) return;
     final center = blocks.lastWhere((block) => end - block.top >= height, orElse: () => blocks.first);
     await _moveCenter(center.index);
-    if (mounted) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    // Not to maxScrollExtent: that's an estimate while the end isn't laid out.
+    final offset = end - center.top - height + (center.index == 0 ? _top : 0);
+    if (mounted) _scroll.jumpTo(math.max(0, offset));
   }
 
   double get _bottomPadding => _bottom + MediaQuery.paddingOf(context).bottom;
