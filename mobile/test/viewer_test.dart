@@ -235,6 +235,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
 
+    await fromAndroid(tester, 'fileLoading');
     await fromAndroid(tester, 'fileOpened', file('second.md', '# Second'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);

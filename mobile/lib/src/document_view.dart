@@ -20,9 +20,12 @@ import 'theme.dart';
 /// upwards, and the rest, growing downwards. Jumping somewhere far away makes
 /// that the center, instead of laying out everything on the way there.
 class DocumentView extends StatefulWidget {
-  const DocumentView({super.key, required this.document, this.onTapLink});
+  const DocumentView({super.key, required this.document, this.initialPosition, this.onTapLink});
 
   final MarkdownDocument document;
+
+  /// Where to start, if not at the top.
+  final ReadingPosition? initialPosition;
   final MarkdownTapLinkCallback? onTapLink;
 
   @override
@@ -50,6 +53,21 @@ class DocumentViewState extends State<DocumentView> {
   GlobalKey _before = GlobalKey();
   GlobalKey _after = GlobalKey();
 
+  /// Whether it's still on its way to the initial position. It isn't shown
+  /// until then, which takes a few frames.
+  bool _restoring = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final position = widget.initialPosition;
+    if (position != null && widget.document.blocks.isNotEmpty) {
+      _center = widget.document.blockAt(position);
+      _restoring = true;
+      _restore(position.fraction);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -70,6 +88,27 @@ class DocumentViewState extends State<DocumentView> {
       offset.dispose();
     }
     super.dispose();
+  }
+
+  /// Scrolls until [fraction] of the center block is above the screen.
+  Future<void> _restore(double fraction) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final block = _laidOut().firstWhere((block) => block.index == _center);
+    final offset = _scroll.offset + block.top + (block.bottom - block.top) * fraction;
+    _scroll.jumpTo(math.min(offset, _scroll.position.maxScrollExtent));
+    await _fillScreen();
+    if (mounted) setState(() => _restoring = false);
+  }
+
+  /// Where the document is scrolled to, or null at the top.
+  ReadingPosition? position() {
+    if (_restoring) return widget.initialPosition;
+    // Not a block with only a sliver of a pixel left on screen.
+    final block = _laidOut().where((block) => block.bottom > 1 && block.bottom > block.top).firstOrNull;
+    if (block == null) return null;
+    final fraction = math.max(0.0, -block.top / (block.bottom - block.top));
+    return block.index == 0 && fraction == 0 ? null : widget.document.positionAt(block.index, fraction);
   }
 
   /// Scrolls to the heading at [index] in the document's headings.
@@ -206,38 +245,41 @@ class DocumentViewState extends State<DocumentView> {
   @override
   Widget build(BuildContext context) {
     final blocks = widget.document.blocks.length;
-    return SelectionArea(
-      child: _CopiedText(
-        // The blocks have all been copied by now. Nothing follows the last one.
-        change: (text) => text.substring(0, text.length - _lineBreaks.length),
-        child: Scrollbar(
-          controller: _scroll,
-          child: CustomScrollView(
+    return Opacity(
+      opacity: _restoring ? 0 : 1,
+      child: SelectionArea(
+        child: _CopiedText(
+          // The blocks have all been copied by now. Nothing follows the last one.
+          change: (text) => text.substring(0, text.length - _lineBreaks.length),
+          child: Scrollbar(
             controller: _scroll,
-            center: _centerKey,
-            scrollCacheExtent: widget.document.isLong
-                ? const ScrollCacheExtent.viewport(1)
-                : const ScrollCacheExtent.pixels(1e7), // All of it.
-            slivers: [
-              SliverPadding(
-                // None while this list is empty, or the page would scroll past its top.
-                padding: EdgeInsets.fromLTRB(20, _center == 0 ? 0 : _top, 20, 0),
-                sliver: SliverList.builder(
-                  key: _before,
-                  itemCount: _center,
-                  itemBuilder: (context, index) => _buildBlock(_center - 1 - index),
+            child: CustomScrollView(
+              controller: _scroll,
+              center: _centerKey,
+              scrollCacheExtent: widget.document.isLong
+                  ? const ScrollCacheExtent.viewport(1)
+                  : const ScrollCacheExtent.pixels(1e7), // All of it.
+              slivers: [
+                SliverPadding(
+                  // None while this list is empty, or the page would scroll past its top.
+                  padding: EdgeInsets.fromLTRB(20, _center == 0 ? 0 : _top, 20, 0),
+                  sliver: SliverList.builder(
+                    key: _before,
+                    itemCount: _center,
+                    itemBuilder: (context, index) => _buildBlock(_center - 1 - index),
+                  ),
                 ),
-              ),
-              SliverPadding(
-                key: _centerKey,
-                padding: EdgeInsets.fromLTRB(20, _center == 0 ? _top : 0, 20, _bottomPadding),
-                sliver: SliverList.builder(
-                  key: _after,
-                  itemCount: math.max(0, blocks - _center),
-                  itemBuilder: (context, index) => _buildBlock(_center + index),
+                SliverPadding(
+                  key: _centerKey,
+                  padding: EdgeInsets.fromLTRB(20, _center == 0 ? _top : 0, 20, _bottomPadding),
+                  sliver: SliverList.builder(
+                    key: _after,
+                    itemCount: math.max(0, blocks - _center),
+                    itemBuilder: (context, index) => _buildBlock(_center + index),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -8,6 +8,9 @@ A Markdown viewer for Android, written in Flutter. It doesn't edit or browse fol
 - **Rendering:** GitHub-flavoured Markdown (tables, task lists, strikethrough, autolinks, footnotes), code blocks with syntax highlighting, `$inline$`, `$$display$$`, `$$` blocks and ```` ```math ```` blocks. YAML front matter and HTML comments are hidden.
 - **Raw HTML:** headings, links, images, lists, tables, `<details>`, `<kbd>`, `<sub>` and similar tags show like their Markdown equivalents. Other tags are dropped and their text kept.
 - **Finding your way:** the outline button lists the headings and marks the section you're in. Tapping a footnote number shows the note without leaving the page.
+- **Recent files:** the last 12 files are listed when you start Inkwell from the home screen, and behind the clock button in a document. A file opens where you stopped reading, even if other parts of it changed.
+  - Android lets Inkwell read a picked file again, but seldom one that was opened from another app. It keeps a copy of those, and shows "Copy from" with the date when that's what you're reading. To see a newer version, open the file from the other app again.
+  - The list and the copies stay in the app's private storage and aren't backed up. A copy is deleted when its file leaves the list.
 - **Copying:** text can be selected, and each code block has a copy button.
 - **Long documents:** only the part around the screen is laid out, so they open and scroll quickly. This changes a few things:
   - "Select all" covers only what's laid out in documents over 32 KB. Shorter ones are copied whole.
@@ -32,7 +35,9 @@ Because apps often label `.md` files `text/plain`, Inkwell also shows up under "
 | --- | --- |
 | `lib/main.dart` | App setup |
 | `lib/src/viewer_page.dart` | The screen: opening files, link handling, empty and error states |
-| `lib/src/sheets.dart` | The outline and footnote sheets |
+| `lib/src/sheets.dart` | The outline, recent files and footnote sheets |
+| `lib/src/recent_files.dart` | The recent files: the list, reading positions and copies on disk |
+| `lib/src/recent_list.dart` | The rows of the recent files |
 | `lib/src/document_view.dart` | The scrolling page: lays out blocks near the screen, jumps to headings |
 | `lib/src/markdown_view.dart` | Rendering a block: headings, code blocks, math, footnote references |
 | `lib/src/inline_text.dart` | Inline formatting and math for headings and footnotes |
@@ -40,11 +45,11 @@ Because apps often label `.md` files `text/plain`, Inkwell also shows up under "
 | `lib/src/syntax.dart` | Math and HTML-comment syntax added to GitHub-flavoured Markdown |
 | `lib/src/html.dart` | Raw HTML as Markdown elements |
 | `lib/src/theme.dart` | The desktop palette and type |
-| `lib/src/document.dart` | A file's bytes as a document: decoding, stripping front matter, splitting into blocks, finding headings and footnotes |
+| `lib/src/document.dart` | A file's bytes as a document: decoding, stripping front matter, splitting into blocks, finding headings and footnotes, reading positions |
 | `lib/src/anchors.dart` | Heading slugs for `#links` |
 | `lib/src/file_channel.dart` | The channel to `MainActivity.kt` |
 | `android/app/src/main/AndroidManifest.xml` | "Open with" and "Share" registration |
-| `android/app/src/main/kotlin/app/inkwell/viewer/MainActivity.kt` | Reads opened, shared and picked files |
+| `android/app/src/main/kotlin/app/inkwell/viewer/MainActivity.kt` | Reads opened, shared, picked and recent files |
 
 ## Develop
 

@@ -9,6 +9,8 @@ import 'package:markdown/markdown.dart' as md;
 
 import 'document.dart';
 import 'inline_text.dart';
+import 'recent_files.dart';
+import 'recent_list.dart';
 import 'theme.dart';
 
 /// The document's [headings] in a bottom sheet, with the [current] one marked
@@ -88,6 +90,37 @@ class _OutlineState extends State<_Outline> {
       ),
     );
   }
+}
+
+/// The recent [files] in a bottom sheet. Returns the one tapped, if any.
+Future<RecentFile?> showRecent(
+  BuildContext context, {
+  required List<RecentFile> files,
+  required ValueChanged<RecentFile> onRemove,
+}) {
+  final shown = [...files];
+  return showModalBottomSheet<RecentFile>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: 8 + MediaQuery.paddingOf(context).bottom),
+          child: RecentList(
+            files: shown,
+            onOpen: (file) => Navigator.pop(context, file),
+            onRemove: (file) {
+              onRemove(file);
+              setState(() => shown.remove(file));
+              if (shown.isEmpty) Navigator.pop(context);
+            },
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// One footnote in a bottom sheet, so reading it doesn't lose your place.
