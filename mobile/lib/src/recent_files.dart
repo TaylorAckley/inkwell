@@ -203,7 +203,7 @@ class RecentFiles {
     if (reopenable) {
       _deleteCopy(recent.id);
     } else {
-      _writeCopy(recent.id, bytes);
+      _writeCopy(recent, bytes, old: old);
     }
     if (old != null && old.uri != recent.uri) _forgetLink(old);
     files.skip(max).forEach(_forget);
@@ -257,10 +257,23 @@ class RecentFiles {
     _files.forgetFile(uri).catchError((Object e) => debugPrint("Couldn't give up access to a file. $e"));
   }
 
-  void _writeCopy(String id, Uint8List bytes) => _queue(() async {
-        final copy = File('${_copy(id).path}.new');
-        await copy.writeAsBytes(bytes, flush: true);
-        await copy.rename(_copy(id).path);
+  /// If that fails, such as when the storage is full, [file] couldn't be opened
+  /// again. The list goes back to the [old] entry if that still can, or none.
+  void _writeCopy(RecentFile file, Uint8List bytes, {RecentFile? old}) => _queue(() async {
+        final copy = _copy(file.id);
+        final half = File('${copy.path}.new');
+        try {
+          await half.writeAsBytes(bytes, flush: true);
+          await half.rename(copy.path);
+        } on Exception {
+          if (await half.exists()) await half.delete();
+          final previous = file.reopenable || await copy.exists() ? old : null;
+          _save([
+            for (final other in list())
+              if (other.id != file.id) other else ?previous,
+          ]);
+          rethrow;
+        }
       });
 
   void _deleteCopy(String id) => _queue(() async {

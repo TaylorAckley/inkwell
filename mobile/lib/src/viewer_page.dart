@@ -136,10 +136,11 @@ class _ViewerPageState extends State<ViewerPage> {
       }
       if (!mounted || load != _loads) return;
     }
-    if (file != null && file.error != 'unreadable') return _show(file);
+    if (file != null && file.error == null) return _show(file);
 
     final bytes = await _recentFiles?.readCopy(recent);
     if (!mounted || load != _loads) return;
+    if (bytes == null && file != null && file.error != 'unreadable') return _show(file);
     await _show(
       OpenedFile(name: recent.name, bytes: bytes, error: bytes == null ? 'gone' : null),
       copyOf: bytes == null ? null : recent,

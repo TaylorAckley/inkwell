@@ -161,6 +161,32 @@ void main() {
       });
     });
 
+    testWidgets('leaves out a file that cannot be copied', (tester) async {
+      final (files, _) = await openList(tester);
+      await tester.runAsync(() async {
+        final one = files.add(opened('one.md', 'One', uri: 'content://one'));
+        // In the way of the copy, like a full disk.
+        final path = '${storage.path}/recent/${one.id}.md';
+        Directory('$path/full').createSync(recursive: true);
+        expect(await files.readCopy(one), isNull);
+        expect(files.list(), isEmpty);
+        expect(File('$path.new').existsSync(), isFalse);
+      });
+    });
+
+    testWidgets('keeps the older copy when a newer one cannot be written', (tester) async {
+      final (files, _) = await openList(tester);
+      await tester.runAsync(() async {
+        final old = files.add(opened('mail.md', 'Old', uri: 'content://mail'));
+        await files.readCopy(old);
+        files.add(opened('mail.md', 'New', uri: 'content://mail'));
+        Directory('${storage.path}/recent/${old.id}.md.new').createSync();
+        expect(await files.readCopy(old), 'Old'.codeUnits);
+        expect(files.list().single.hash, old.hash);
+        expect(files.list().single.copied, isNotNull);
+      });
+    });
+
     testWidgets('does not bring back a file that was removed while it opened', (tester) async {
       final (one, _) = await openList(tester);
       final (two, _) = await openList(tester);
@@ -475,6 +501,25 @@ void main() {
       await start(tester, initial: {'name': 'mail.md', 'uri': 'content://files/mail.md', 'error': 'unreadable'});
       expect(text('From a mail'), findsOneWidget);
       expect(find.textContaining('Copy from'), findsOneWidget);
+    });
+
+    testWidgets('opens the copy when the file has become too big', (tester) async {
+      await start(tester, initial: linked('log.md', '# Small'));
+      final tooBig = {'name': 'log.md', 'uri': 'content://files/log.md', 'error': 'too_large'};
+      await start(tester, readable: {'content://files/log.md': tooBig});
+      await tester.tap(text('log.md'));
+      await disk(tester);
+      expect(text('Small'), findsOneWidget);
+      expect(find.textContaining('Copy from'), findsOneWidget);
+    });
+
+    testWidgets('says so when a file has become too big and there is no copy', (tester) async {
+      const link = 'content://files/log.md';
+      await start(tester, initial: linked('log.md', '# Small'), lasting: {link});
+      await start(tester, readable: {link: {'name': 'log.md', 'uri': link, 'error': 'too_large'}});
+      await tester.tap(text('log.md'));
+      await disk(tester);
+      expect(find.textContaining('too big to open here'), findsOneWidget);
     });
 
     testWidgets('says so when it cannot be read and is not known', (tester) async {
