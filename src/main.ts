@@ -1380,7 +1380,7 @@ const design = createDesign({
 });
 
 // ---------------------------------------------------------------------------
-// Quick open (Ctrl+P): fuzzy-find any document in the folder
+// Quick open (Ctrl+P): fuzzy-find any document in the folder, or paste a path
 
 let fileCache: { roots: string; files: string[] } | null = null;
 
@@ -1395,8 +1395,47 @@ function folderRelative(path: string, roots: string[]) {
   return roots.length > 1 ? `${rootLabel(root, roots)}/${rel}` : rel;
 }
 
-function quickOpenItems(query: string, roots: string[], root: string | null, files: string[]): PaletteItem[] {
+/** What a path typed or pasted into quick open points at (see paths.rs). `line` and `col` count from 1. */
+type PathTarget = { path: string; kind: "file" | "dir" | "missing" | "unchecked"; line: number | null; col: number | null };
+
+/** Text that can only be a full path: C:\…, \\server\…, ~\…, %VAR%… or file:…, perhaps quoted. */
+const FULL_PATH = /^\s*["']?(?:[a-z]:[\\/]|\\\\|\/\/|~[\\/]|%\w+%|file:)/i;
+/** Text worth looking up on disk: a full path, or a relative one with a folder, a line or quotes. */
+const PATH_LIKE = /[\\/]|:\d|#L\d|^\s*["']/i;
+const isPathLike = (query: string) => !query.startsWith(">") && (FULL_PATH.test(query) || PATH_LIKE.test(query));
+
+/** `network` allows contacting a server for \\server\… paths, so it's only for Enter. */
+function resolvePath(text: string, roots: string[], network = false) {
+  const bases = doc.path ? [...roots, dirName(doc.path)] : roots;
+  return invoke<PathTarget | null>("resolve_path", { text, bases, network });
+}
+
+/** The row for a path. `target` is undefined until the lookup answers; picking the row then waits for it. */
+function pathItem(query: string, target: PathTarget | null | undefined, roots: string[]): PaletteItem | null {
+  if (target === null || target?.kind === "missing" || (!target && !FULL_PATH.test(query))) return null;
+  const run = () => openTarget(query, target, roots);
+  if (!target) return { label: "Open path", detail: query.trim(), run };
+  const { path, kind, line } = target;
+  if (kind === "dir") return { label: `Add ${folderName(path)} to sidebar`, detail: path, run };
+  return { label: `Open ${fileName(path)}`, detail: line ? `line ${line} · ${dirName(path)}` : dirName(path), run };
+}
+
+async function openTarget(query: string, known: PathTarget | undefined, roots: string[]) {
+  const target = known && known.kind !== "unchecked" ? known : await resolvePath(query, roots, true);
+  if (!target) return toast("That isn't a path Inkwell can open");
+  const { path, kind, line, col } = target;
+  if (kind === "missing") return toast(`No file at ${path}`);
+  if (kind === "dir") {
+    sidebar.addFolders([path]);
+    return showPanel("files");
+  }
+  await openPath(path, { at: line ? { line, col: Math.max(0, (col ?? 1) - 1) } : undefined });
+}
+
+function quickOpenItems(query: string, roots: string[], root: string | null, files: string[], target: PathTarget | null | undefined): PaletteItem[] {
   if (query.startsWith(">")) return commandItems(query.slice(1));
+  const pasted = pathItem(query, target, roots);
+  const slashed = query.replace(/\\/g, "/");
   const recent = sidebar.recent();
   const seen = new Set<string>(doc.path ? [doc.path.toLowerCase()] : []);
   const paths = [...recent, ...files].filter((p) => !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
@@ -1409,7 +1448,7 @@ function quickOpenItems(query: string, roots: string[], root: string | null, fil
     let score = -i; // no query: recent files first, then alphabetical
     if (query.trim()) {
       const byName = fuzzy(query, name);
-      const byPath = byName ? null : fuzzy(query, rel);
+      const byPath = byName ? null : fuzzy(slashed, rel.replace(/\\/g, "/"));
       if (byName) {
         score = byName.score + 20;
         item.labelMarks = byName.indices;
@@ -1421,9 +1460,13 @@ function quickOpenItems(query: string, roots: string[], root: string | null, fil
       } else return;
       if (i < recent.length) score += 3;
     }
+    if (pasted && samePath(path, target?.path ?? null)) return; // the pasted path's own row covers it
     scored.push({ score, item });
   });
   const items = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+  if (FULL_PATH.test(query) || (pasted && target?.kind === "file")) return pasted ? [pasted, ...items] : items;
+  // "docs/" is more likely the start of a file's path than a folder to add, so files come first.
+  if (pasted) items.push({ ...pasted, sticky: true });
   const create = createItem(query, roots, root, doc.path ? [...paths, doc.path] : paths);
   return create ? [...items, create] : items;
 }
@@ -1480,11 +1523,26 @@ async function quickOpen(initial = "") {
   const cacheKey = roots.join("\n").toLowerCase();
   let files = roots.length && fileCache?.roots === cacheKey ? fileCache.files : [];
   const where = roots.length > 1 ? `${roots.length} folders` : root ? fileName(root) : "";
+  // The latest path-like query, and what it points at once the lookup answers.
+  let lookup: { query: string; target?: PathTarget | null } | null = null;
+  const targetOf = (query: string) => {
+    if (!isPathLike(query)) lookup = null;
+    else if (lookup?.query !== query) {
+      const started: typeof lookup = (lookup = { query });
+      resolvePath(query, roots)
+        .catch(() => null)
+        .then((target) => {
+          started.target = target;
+          if (lookup === started) palette.update();
+        });
+    }
+    return lookup?.target;
+  };
   const palette = openPalette({
-    placeholder: `${where ? `Go to file in ${where}` : "Go to a recent file"}, or type > for commands`,
-    empty: "Nothing matches",
+    placeholder: `${where ? `Go to file in ${where}` : "Go to a recent file"}, paste a path, or type > for commands`,
+    empty: () => (lookup?.target?.kind === "missing" ? `No file at ${lookup.target.path}` : "Nothing matches"),
     initial,
-    items: (q) => quickOpenItems(q, roots, root, files),
+    items: (q) => quickOpenItems(q, roots, root, files, targetOf(q)),
   });
   if (!roots.length) return;
   const fresh = await invoke<string[]>("list_markdown", { roots });

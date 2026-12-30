@@ -88,7 +88,8 @@ function marked(text: string, marks: number[] | undefined) {
 
 export function openPalette(opts: {
   placeholder: string;
-  empty: string;
+  /** Shown when nothing matches. */
+  empty: string | ((query: string) => string);
   items: (query: string) => PaletteItem[];
   /** Text to start with. `selectStem` selects it up to the extension (for a file name); otherwise the cursor goes to the end. */
   initial?: string;
@@ -124,7 +125,8 @@ export function openPalette(opts: {
     items = [...all.filter((item) => !item.sticky).slice(0, MAX_ROWS - sticky.length), ...sticky];
     selected = 0;
     if (items.length === 0) {
-      list.replaceChildren(Object.assign(document.createElement("div"), { className: "pl-empty", textContent: opts.empty }));
+      const empty = typeof opts.empty === "string" ? opts.empty : opts.empty(input.value);
+      list.replaceChildren(Object.assign(document.createElement("div"), { className: "pl-empty", textContent: empty }));
       return;
     }
     list.replaceChildren(

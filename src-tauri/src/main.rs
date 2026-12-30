@@ -4,6 +4,7 @@
 mod ai;
 mod markdown;
 mod names;
+mod paths;
 mod pdf;
 mod shell;
 mod workspace;
@@ -375,6 +376,7 @@ fn main() {
             names::rename_name,
             names::free_name,
             names::suggest_file_name,
+            paths::resolve_path,
             shell::path_kind,
             shell::create_file,
             shell::ensure_file,

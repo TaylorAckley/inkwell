@@ -190,7 +190,7 @@ pub async fn search_folder(roots: Vec<PathBuf>, query: String, match_case: bool)
         .unwrap_or(SearchResult { hits: Vec::new(), files: 0, skipped: 0, truncated: false })
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
