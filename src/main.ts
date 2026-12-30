@@ -1444,7 +1444,7 @@ function quickOpenItems(query: string, roots: string[], root: string | null, fil
     const name = fileName(path);
     const rel = folderRelative(path, roots);
     const dir = rel.slice(0, Math.max(0, rel.length - name.length - 1));
-    const item: PaletteItem = { label: name, detail: dir, run: () => openPath(path, { preview: true }) };
+    const item: PaletteItem = { id: path, label: name, detail: dir, run: () => openPath(path, { preview: true }) };
     let score = -i; // no query: recent files first, then alphabetical
     if (query.trim()) {
       const byName = fuzzy(query, name);

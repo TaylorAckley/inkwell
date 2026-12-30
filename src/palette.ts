@@ -10,6 +10,8 @@ export type PaletteItem = {
   detailMarks?: number[];
   /** Always shown, after the other items, however many there are (e.g. "Create …"). */
   sticky?: boolean;
+  /** Tells apart rows that can read the same (a file's full path). Without it, the label and detail do. */
+  id?: string;
   run: () => unknown;
 };
 
@@ -59,6 +61,10 @@ function isSubsequence(q: string, t: string, from: number) {
     from++;
   }
   return true;
+}
+
+function sameItem(a: PaletteItem, b: PaletteItem) {
+  return a.id === b.id && (a.id !== undefined || (a.label === b.label && a.detail === b.detail));
 }
 
 function marked(text: string, marks: number[] | undefined) {
@@ -157,7 +163,7 @@ export function openPalette(opts: {
         return row;
       }),
     );
-    const kept = before ? items.findIndex((item) => item.label === before.label && item.detail === before.detail) : -1;
+    const kept = before ? items.findIndex((item) => sameItem(item, before)) : -1;
     moved = kept >= 0;
     select(Math.max(0, kept));
   }
