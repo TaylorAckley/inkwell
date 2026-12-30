@@ -13,6 +13,7 @@ export type PaletteItem = {
   run: () => unknown;
 };
 
+/** `update` rebuilds the rows for the same query, keeping the selection if the user moved it. */
 export type Palette = { update(): void; close(): void };
 
 const MAX_ROWS = 80;
@@ -119,7 +120,8 @@ export function openPalette(opts: {
     row?.scrollIntoView({ block: "nearest" });
   }
 
-  function update() {
+  function update(keep = false) {
+    const before = keep && selected > 0 ? items[selected] : undefined;
     const all = opts.items(input.value);
     const sticky = all.filter((item) => item.sticky);
     items = [...all.filter((item) => !item.sticky).slice(0, MAX_ROWS - sticky.length), ...sticky];
@@ -147,7 +149,7 @@ export function openPalette(opts: {
         return row;
       }),
     );
-    select(0);
+    select(before ? Math.max(0, items.findIndex((item) => item.label === before.label && item.detail === before.detail)) : 0);
   }
 
   function close(refocus = true) {
@@ -165,7 +167,7 @@ export function openPalette(opts: {
     void item.run();
   }
 
-  input.addEventListener("input", update);
+  input.addEventListener("input", () => update());
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "ArrowDown") select(selected + 1);
@@ -179,7 +181,7 @@ export function openPalette(opts: {
   });
   backdrop.addEventListener("pointerdown", () => close());
 
-  const palette: Palette = { update, close: () => close() };
+  const palette: Palette = { update: () => update(true), close: () => close() };
   current = palette;
   const initial = opts.initial ?? "";
   input.value = initial;

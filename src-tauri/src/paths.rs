@@ -83,11 +83,13 @@ fn split_position(text: &str) -> (&str, Position) {
     }
 }
 
-/// The path in a file:// link, keeping a "#L42" fragment and dropping any other.
-fn from_file_url(text: &str) -> Option<String> {
+/// The path and position in a file:// link. The position is read before
+/// decoding, so an encoded "%23L4" stays part of the file's name.
+fn from_file_url(text: &str) -> Option<(String, Position)> {
     let rest = text.get(..5).filter(|p| p.eq_ignore_ascii_case("file:")).map(|_| &text[5..])?;
     let (path, fragment) = rest.split_once('#').unwrap_or((rest, ""));
-    let path = percent_decode(path.split('?').next().unwrap_or(path));
+    let (path, suffix) = split_position(path.split('?').next().unwrap_or(path));
+    let path = percent_decode(path);
     let path = match path.strip_prefix("//") {
         Some(after) => match after.strip_prefix("localhost/").or_else(|| after.strip_prefix('/')) {
             Some(local) => local.trim_start_matches('/').to_owned(),
@@ -95,7 +97,7 @@ fn from_file_url(text: &str) -> Option<String> {
         },
         None => path.trim_start_matches('/').to_owned(),
     };
-    Some(if fragment_position(fragment).is_some() { format!("{path}#{fragment}") } else { path })
+    Some((path, fragment_position(fragment).unwrap_or(suffix)))
 }
 
 /// Fill in a leading "~" and any %NAME% that `var` knows.
@@ -121,6 +123,19 @@ fn expand(text: &str, var: impl Fn(&str) -> Option<String>) -> String {
         }
     }
     out + rest
+}
+
+/// `path` with backslashes, and without the \\?\ form some tools print.
+fn plain(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) => rest.strip_prefix(r"UNC\").map_or(rest.to_owned(), |share| format!(r"\\{share}")),
+        None => path,
+    }
+}
+
+fn is_share(path: &Path) -> bool {
+    path.to_string_lossy().starts_with(r"\\")
 }
 
 fn has_drive(path: &str) -> bool {
@@ -152,41 +167,43 @@ fn target(path: &Path, kind: Kind, (line, col): Position) -> Target {
 
 /// What `text` points at. A full path always gives a target, perhaps a
 /// missing one; a relative path only when something is there, trying each
-/// of `bases` in turn. Network paths are looked at only when `network` is
-/// set, since that contacts (and may sign in to) the server.
+/// of `bases` in turn. Network paths, including relative ones under a base on
+/// a share, are looked at only when `network` is set, since that contacts
+/// (and may sign in to) the server; until then they're `Unchecked`.
 fn resolve(text: &str, bases: &[PathBuf], network: bool, var: impl Fn(&str) -> Option<String>) -> Option<Target> {
     let text = unquote(text);
-    let text = from_file_url(&text).unwrap_or(text);
-    let text = expand(&text, var).replace('/', "\\");
-    // The \\?\ form some tools print.
-    let text = match text.strip_prefix(r"\\?\") {
-        Some(rest) => rest.strip_prefix(r"UNC\").map_or(rest.to_owned(), |share| format!(r"\\{share}")),
-        None => text,
-    };
-    let (bare, position) = split_position(&text);
     // A file really named "notes#L4" wins over line 4 of "notes".
-    let mut readings = vec![(text.as_str(), (None, None))];
-    if bare != text {
-        readings.push((bare, position));
-    }
+    let readings = match from_file_url(&text) {
+        Some((path, position)) => vec![(plain(&path), position)],
+        None => {
+            let text = plain(&expand(&text, var));
+            let (bare, position) = split_position(&text);
+            let bare = (bare != text).then(|| (bare.to_owned(), position));
+            [(text, (None, None))].into_iter().chain(bare).collect()
+        }
+    };
+    let text = &readings[0].0;
+    let (bare, position) = &readings[readings.len() - 1];
+    let position = *position;
 
-    let share = text.starts_with(r"\\");
-    if share || has_drive(&text) {
+    let share = is_share(Path::new(text));
+    if share || has_drive(text) {
         let stated = tidy(Path::new(bare))?;
         if share && !network {
             return Some(target(&stated, Kind::Unchecked, position));
         }
-        for (path, position) in readings {
+        for (path, position) in &readings {
             let Some(path) = tidy(Path::new(path)) else { continue };
             let kind = look(&path);
             if kind != Kind::Missing {
-                return Some(target(&path, kind, position));
+                return Some(target(&path, kind, *position));
             }
         }
         return Some(target(&stated, Kind::Missing, position));
     }
 
-    for (path, position) in readings {
+    let mut unchecked = None;
+    for (path, position) in &readings {
         let path = path.trim_start_matches('\\');
         if path.is_empty() || path.contains(':') {
             continue;
@@ -198,14 +215,19 @@ fn resolve(text: &str, bases: &[PathBuf], network: bool, var: impl Fn(&str) -> O
             let parent = base.parent().filter(|_| named);
             for from in [Some(base.as_path()), parent].into_iter().flatten() {
                 let Some(full) = tidy(&from.join(path)) else { continue };
+                if !network && is_share(&full) {
+                    // The last reading: a position is likelier than a file named "a.md#L4".
+                    unchecked = Some(target(&full, Kind::Unchecked, *position));
+                    continue;
+                }
                 let kind = look(&full);
                 if matches!(kind, Kind::File | Kind::Dir) {
-                    return Some(target(&full, kind, position));
+                    return Some(target(&full, kind, *position));
                 }
             }
         }
     }
-    None
+    unchecked
 }
 
 /// Runs off the main thread: a sleeping disk or slow server can take seconds to answer.
@@ -294,6 +316,20 @@ mod tests {
     }
 
     #[test]
+    fn keeps_encoded_characters_in_links_as_the_name() {
+        let f = Folder::new("links");
+        let docs = f.root().join("docs").display().to_string();
+        let url = format!("file:///{}", docs.replace('\\', "/"));
+        fs::write(format!(r"{docs}\%TOP%.md"), "x").unwrap();
+        fs::write(format!(r"{docs}\notes"), "x").unwrap();
+        assert_eq!(f.find(&format!("{url}/%25TOP%25.md")), file(&format!(r"{docs}\%TOP%.md"), None, None));
+        assert_eq!(f.find(&format!("{url}/odd%23L4")), file(&format!(r"{docs}\odd#L4"), None, None));
+        let missing = f.find(&format!("{url}/notes%23L4")).unwrap();
+        assert_eq!((missing.path, missing.kind, missing.line), (format!(r"{docs}\notes#L4"), Kind::Missing, None));
+        assert_eq!(f.find(&format!("{url}/notes:7")), file(&format!(r"{docs}\notes"), Some(7), None));
+    }
+
+    #[test]
     fn finds_relative_paths_in_the_open_folders() {
         let f = Folder::new("relative");
         let plan = f.plan();
@@ -316,6 +352,17 @@ mod tests {
         assert_eq!(f.find(&format!("{gone}:5")), Some(Target { path: gone, kind: Kind::Missing, line: Some(5), col: None }));
         assert_eq!(f.find(r"C:\").unwrap().path, r"C:\");
         assert_eq!(f.find(r"\\.\PhysicalDrive0"), None);
+    }
+
+    #[test]
+    fn leaves_folders_on_a_share_alone_until_asked() {
+        let f = Folder::new("share");
+        let share = PathBuf::from(r"\\server\share\notes");
+        let find = |bases: &[PathBuf]| resolve("docs/my plan.md:3", bases, false, |_| None);
+        let want = Target { path: r"\\server\share\notes\docs\my plan.md".into(), kind: Kind::Unchecked, line: Some(3), col: None };
+        assert_eq!(find(std::slice::from_ref(&share)), Some(want));
+        // A local folder that has the file still answers.
+        assert_eq!(find(&[share, f.root()]), file(&f.plan(), Some(3), None));
     }
 
     #[test]

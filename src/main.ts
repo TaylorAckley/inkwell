@@ -1399,7 +1399,7 @@ function folderRelative(path: string, roots: string[]) {
 type PathTarget = { path: string; kind: "file" | "dir" | "missing" | "unchecked"; line: number | null; col: number | null };
 
 /** Text that can only be a full path: C:\…, \\server\…, ~\…, %VAR%… or file:…, perhaps quoted. */
-const FULL_PATH = /^\s*["']?(?:[a-z]:[\\/]|\\\\|\/\/|~[\\/]|%\w+%|file:)/i;
+const FULL_PATH = /^\s*["']?(?:[a-z]:[\\/]|\\\\|\/\/|~[\\/]|%[^%\\/]+%|file:)/i;
 /** Text worth looking up on disk: a full path, or a relative one with a folder, a line or quotes. */
 const PATH_LIKE = /[\\/]|:\d|#L\d|^\s*["']/i;
 const isPathLike = (query: string) => !query.startsWith(">") && (FULL_PATH.test(query) || PATH_LIKE.test(query));
@@ -1422,7 +1422,7 @@ function pathItem(query: string, target: PathTarget | null | undefined, roots: s
 
 async function openTarget(query: string, known: PathTarget | undefined, roots: string[]) {
   const target = known && known.kind !== "unchecked" ? known : await resolvePath(query, roots, true);
-  if (!target) return toast("That isn't a path Inkwell can open");
+  if (!target) return toast("Nothing found at that path");
   const { path, kind, line, col } = target;
   if (kind === "missing") return toast(`No file at ${path}`);
   if (kind === "dir") {
@@ -1465,10 +1465,18 @@ function quickOpenItems(query: string, roots: string[], root: string | null, fil
   });
   const items = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
   if (FULL_PATH.test(query) || (pasted && target?.kind === "file")) return pasted ? [pasted, ...items] : items;
-  // "docs/" is more likely the start of a file's path than a folder to add, so files come first.
-  if (pasted) items.push({ ...pasted, sticky: true });
   const create = createItem(query, roots, root, doc.path ? [...paths, doc.path] : paths);
-  return create ? [...items, create] : items;
+  // "docs/" is more likely the start of a file's path than a folder to add, so files come first.
+  if (pasted && (target?.kind === "dir" || !create)) items.push({ ...pasted, sticky: true });
+  if (!create) return items;
+  if (!isPathLike(query)) return [...items, create];
+  // The path may exist after all: the lookup hasn't answered, or it's on a share and waits for Enter.
+  const run = async () => {
+    const found = await resolvePath(query, roots, true);
+    if (found?.kind === "file" || (found?.kind === "dir" && target?.kind !== "dir")) return openTarget(query, found, roots);
+    return create.run();
+  };
+  return [...items, { ...create, run }];
 }
 
 /**
