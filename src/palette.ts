@@ -110,6 +110,8 @@ export function openPalette(opts: {
 
   let items: PaletteItem[] = [];
   let selected = 0;
+  /** The user picked the selected row with the arrows or mouse, since last typing. */
+  let moved = false;
 
   function select(i: number) {
     const rows = list.children;
@@ -120,8 +122,14 @@ export function openPalette(opts: {
     row?.scrollIntoView({ block: "nearest" });
   }
 
+  /** Select a row because the user went there, even if that's back to the first. */
+  function move(i: number) {
+    moved = true;
+    select(i);
+  }
+
   function update(keep = false) {
-    const before = keep && selected > 0 ? items[selected] : undefined;
+    const before = keep && moved ? items[selected] : undefined;
     const all = opts.items(input.value);
     const sticky = all.filter((item) => item.sticky);
     items = [...all.filter((item) => !item.sticky).slice(0, MAX_ROWS - sticky.length), ...sticky];
@@ -144,12 +152,14 @@ export function openPalette(opts: {
           detail.className = "pl-detail";
           row.append(detail);
         }
-        row.addEventListener("pointermove", () => selected !== i && select(i));
+        row.addEventListener("pointermove", () => selected !== i && move(i));
         row.addEventListener("click", () => pick(i));
         return row;
       }),
     );
-    select(before ? Math.max(0, items.findIndex((item) => item.label === before.label && item.detail === before.detail)) : 0);
+    const kept = before ? items.findIndex((item) => item.label === before.label && item.detail === before.detail) : -1;
+    moved = kept >= 0;
+    select(Math.max(0, kept));
   }
 
   function close(refocus = true) {
@@ -170,10 +180,10 @@ export function openPalette(opts: {
   input.addEventListener("input", () => update());
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "ArrowDown") select(selected + 1);
-    else if (e.key === "ArrowUp") select(selected - 1);
-    else if (e.key === "PageDown") select(selected + 10);
-    else if (e.key === "PageUp") select(selected - 10);
+    if (e.key === "ArrowDown") move(selected + 1);
+    else if (e.key === "ArrowUp") move(selected - 1);
+    else if (e.key === "PageDown") move(selected + 10);
+    else if (e.key === "PageUp") move(selected - 10);
     else if (e.key === "Enter") pick(selected);
     else if (e.key === "Escape") close();
     else return;
